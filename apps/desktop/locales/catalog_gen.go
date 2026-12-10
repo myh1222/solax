@@ -3614,6 +3614,46 @@ func (msgs Messages) SideChats() string {
 	return Catalog.Format(msgs.locale, "sideChats", nil)
 }
 
+// ChatQueued says "Queued"
+// in the language the app shows.
+func ChatQueued() string { return In(i18n.Locale()).ChatQueued() }
+
+// ChatQueued says "Queued"
+// in the language of msgs.
+func (msgs Messages) ChatQueued() string {
+	return Catalog.Format(msgs.locale, "chatQueued", nil)
+}
+
+// ChatRename says "Rename chat"
+// in the language the app shows.
+func ChatRename() string { return In(i18n.Locale()).ChatRename() }
+
+// ChatRename says "Rename chat"
+// in the language of msgs.
+func (msgs Messages) ChatRename() string {
+	return Catalog.Format(msgs.locale, "chatRename", nil)
+}
+
+// ChatTitle says "Chat title"
+// in the language the app shows.
+func ChatTitle() string { return In(i18n.Locale()).ChatTitle() }
+
+// ChatTitle says "Chat title"
+// in the language of msgs.
+func (msgs Messages) ChatTitle() string {
+	return Catalog.Format(msgs.locale, "chatTitle", nil)
+}
+
+// ChatNotFound says "Chat not found"
+// in the language the app shows.
+func ChatNotFound() string { return In(i18n.Locale()).ChatNotFound() }
+
+// ChatNotFound says "Chat not found"
+// in the language of msgs.
+func (msgs Messages) ChatNotFound() string {
+	return Catalog.Format(msgs.locale, "chatNotFound", nil)
+}
+
 // ChatNew says "New chat"
 // in the language the app shows.
 //
@@ -3640,4 +3680,25 @@ func ChatUntitled() string { return In(i18n.Locale()).ChatUntitled() }
 // Fallback title for a chat conversation that has no messages yet.
 func (msgs Messages) ChatUntitled() string {
 	return Catalog.Format(msgs.locale, "chatUntitled", nil)
+}
+
+// CopyLocalPath says "Copy File Path".
+func CopyLocalPath() string { return In(i18n.Locale()).CopyLocalPath() }
+
+func (msgs Messages) CopyLocalPath() string {
+	return Catalog.Format(msgs.locale, "copyLocalPath", nil)
+}
+
+// RevealLocalFile says "Reveal in Finder".
+func RevealLocalFile() string { return In(i18n.Locale()).RevealLocalFile() }
+
+func (msgs Messages) RevealLocalFile() string {
+	return Catalog.Format(msgs.locale, "revealLocalFile", nil)
+}
+
+// CopyHeaderText says "Copy Header Text".
+func CopyHeaderText() string { return In(i18n.Locale()).CopyHeaderText() }
+
+func (msgs Messages) CopyHeaderText() string {
+	return Catalog.Format(msgs.locale, "copyHeaderText", nil)
 }

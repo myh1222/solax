@@ -71,15 +71,17 @@ type running struct {
 	caps  ir.Caps
 	super bool
 
-	mu     sync.Mutex
-	state  *session.Machine
-	queue  *session.Queue
-	cmds   []ir.Command
-	await  awaiting
-	since  uint64
-	heard  time.Time
-	watch  *time.Timer
-	active time.Time
+	mu       sync.Mutex
+	state    *session.Machine
+	queue    *session.Queue
+	cmds     []ir.Command
+	await    awaiting
+	since    uint64
+	heard    time.Time
+	watch    *time.Timer
+	active   time.Time
+	evicting bool
+	done     chan struct{}
 }
 
 func New(base context.Context, cfg Config) *Supervisor {
@@ -176,18 +178,29 @@ func (s *Supervisor) ensure(ctx context.Context, payload json.RawMessage) error 
 	}
 	limit := max(e.MaxConcurrent, 1)
 	for s.agentCount(e.Agent) >= limit {
-		workers := s.workers(e.Agent)
+		candidates := s.evictionCandidates(e.Agent, e.Role == protocol.RoleSuper)
 		s.mu.Unlock()
-		victim := idlest(workers)
+		victim := idlest(candidates)
 		if victim == nil {
 			return fmt.Errorf("%w: %w: %s (max %d)", errs.ErrUnavailable, ErrAgentBusy, e.Agent, limit)
 		}
-		s.cfg.Log.Info("evicting idle session", "session", victim.id, "agent", e.Agent)
-		_ = victim.sess.Close(ctx)
-		s.mu.Lock()
-		if s.sessions[victim.id] == victim {
-			delete(s.sessions, victim.id)
+		if !victim.beginEviction() {
+			s.mu.Lock()
+			continue
 		}
+		s.cfg.Log.Info("evicting idle session", "session", victim.id, "agent", e.Agent)
+		if err := victim.sess.Close(ctx); err != nil {
+			victim.mu.Lock()
+			victim.evicting = false
+			victim.mu.Unlock()
+			return fmt.Errorf("close idle session %s: %w", victim.id, err)
+		}
+		select {
+		case <-victim.done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		s.mu.Lock()
 	}
 	done := make(chan struct{})
 	s.starting[e.SessionID] = pendingStart{agent: e.Agent, done: done}
@@ -234,7 +247,7 @@ func (s *Supervisor) ensure(ctx context.Context, payload json.RawMessage) error 
 		return err
 	}
 	r := &running{id: e.SessionID, agent: e.Agent, sess: sess, caps: sess.Caps(), super: e.Role == protocol.RoleSuper,
-		state: session.NewMachine(), queue: session.NewQueue(), active: time.Now()}
+		state: session.NewMachine(), queue: session.NewQueue(), active: time.Now(), done: make(chan struct{})}
 	s.mu.Lock()
 	s.sessions[e.SessionID] = r
 	s.mu.Unlock()
@@ -256,6 +269,9 @@ func (s *Supervisor) deliver(ctx context.Context, payload json.RawMessage) error
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.evicting {
+		return fmt.Errorf("%s: %w", d.SessionID, ErrUnknownSession)
+	}
 	r.active = time.Now()
 	in := d.Input
 	if in.Ref != "" && r.queue.Seen(in.Ref) {
@@ -386,6 +402,7 @@ func (r *running) observe(e ir.Event) {
 }
 
 func (s *Supervisor) pump(r *running) {
+	defer close(r.done)
 	for e := range r.sess.Events() {
 		r.mu.Lock()
 		r.active = time.Now()
@@ -411,12 +428,12 @@ func (s *Supervisor) pump(r *running) {
 	r.await = awaitNothing
 	s.arm(r)
 	r.mu.Unlock()
+	s.report(protocol.SessionStateReport{SessionID: r.id, State: ir.SessionExited})
 	s.mu.Lock()
 	if s.sessions[r.id] == r {
 		delete(s.sessions, r.id)
 	}
 	s.mu.Unlock()
-	s.report(protocol.SessionStateReport{SessionID: r.id, State: ir.SessionExited})
 	s.cfg.Log.Info("session ended", "session", r.id)
 }
 
@@ -566,14 +583,24 @@ func (s *Supervisor) agentCount(agent string) int {
 	return n
 }
 
-func (s *Supervisor) workers(agent string) []*running {
+func (s *Supervisor) evictionCandidates(agent string, super bool) []*running {
 	var out []*running
 	for _, r := range s.sessions {
-		if r.agent == agent && !r.super {
+		if r.agent == agent && r.super == super {
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+func (r *running) beginEviction() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.evicting || !r.ready() {
+		return false
+	}
+	r.evicting = true
+	return true
 }
 
 func idlest(rs []*running) *running {
@@ -581,7 +608,7 @@ func idlest(rs []*running) *running {
 	var bestAt time.Time
 	for _, r := range rs {
 		r.mu.Lock()
-		idle, at := r.ready(), r.active
+		idle, at := !r.evicting && r.ready(), r.active
 		r.mu.Unlock()
 		if idle && (best == nil || at.Before(bestAt)) {
 			best, bestAt = r, at

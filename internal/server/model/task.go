@@ -36,12 +36,12 @@ func GetTask(ctx context.Context, db Querier, id ID) (Task, error) {
 }
 
 func GetTaskByNumber(ctx context.Context, db Querier, ownerID ID, number int) (Task, error) {
-	return scanTask(db.QueryRowContext(ctx, `SELECT `+taskCols+` FROM tasks WHERE owner_id = ? AND number = ?`, ownerID, number))
+	return scanTask(db.QueryRowContext(ctx, `SELECT `+taskCols+` FROM tasks WHERE owner_id = ? AND number > 0 AND number = ?`, ownerID, number))
 }
 
 func NextTaskNumber(ctx context.Context, db Querier, ownerID ID) (int, error) {
 	var n int
-	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(number), 0) + 1 FROM tasks WHERE owner_id = ?`, ownerID).Scan(&n); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(MAX(number), 0) + 1 FROM tasks WHERE owner_id = ? AND number > 0`, ownerID).Scan(&n); err != nil {
 		return 0, mapErr(err)
 	}
 	return n, nil

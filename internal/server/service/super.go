@@ -10,6 +10,7 @@ import (
 	"github.com/austiecodes/solax/internal/errs"
 	"github.com/austiecodes/solax/internal/server/model"
 	"github.com/austiecodes/solax/pkg/ir"
+	"github.com/austiecodes/solax/pkg/protocol"
 )
 
 func SendToSuper(ctx context.Context, a model.Actor, text string) (model.Message, error) {
@@ -20,41 +21,40 @@ func SendToSuperMode(ctx context.Context, a model.Actor, text string, mode ir.In
 	return SendToSuperChat(ctx, a, "", text, mode)
 }
 
-func SuperChats(ctx context.Context, a model.Actor) ([]model.Chat, []bool, error) {
+func SuperChats(ctx context.Context, a model.Actor) ([]protocol.Chat, error) {
 	if err := requireManager(a); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	var (
-		chats []model.Chat
-		busy  []bool
-	)
+	out := []protocol.Chat{}
 	err := model.Atomic(ctx, func(tx *sql.Tx) error {
-		var err error
-		chats, err = model.ListChats(ctx, tx, a.OwnerID, 200)
+		chats, err := model.ListChats(ctx, tx, a.OwnerID, 200)
 		if err != nil {
 			return err
 		}
 		if len(chats) == 0 {
-			ag, agErr := superAgent(ctx, tx)
-			if agErr == nil {
-				c, err := ensureDefaultChat(ctx, tx, a.OwnerID, ag.ID)
-				if err != nil {
-					return err
-				}
-				chats = []model.Chat{c}
+			ag, err := superAgent(ctx, tx)
+			if errors.Is(err, errs.ErrNotFound) {
+				return nil
 			}
+			if err != nil {
+				return err
+			}
+			c, err := ensureDefaultChat(ctx, tx, a.OwnerID, ag.ID)
+			if err != nil {
+				return err
+			}
+			chats = []model.Chat{c}
 		}
-		busy = make([]bool, len(chats))
-		for i, c := range chats {
-			if c.SessionID != "" {
-				if ses, err := model.GetSession(ctx, tx, c.SessionID); err == nil {
-					busy[i], _ = chatBusy(ctx, tx, ses)
-				}
+		for _, c := range chats {
+			ch, err := wireChatState(ctx, tx, c)
+			if err != nil {
+				return err
 			}
+			out = append(out, ch)
 		}
 		return nil
 	})
-	return chats, busy, err
+	return out, err
 }
 
 func CreateChat(ctx context.Context, a model.Actor, title string) (model.Chat, error) {
@@ -62,10 +62,7 @@ func CreateChat(ctx context.Context, a model.Actor, title string) (model.Chat, e
 		return model.Chat{}, err
 	}
 	title = clip(firstLine(title), 60)
-	var (
-		c    model.Chat
-		busy bool
-	)
+	var c model.Chat
 	err := model.Atomic(ctx, func(tx *sql.Tx) error {
 		now := clock()
 		var sesID model.ID
@@ -88,8 +85,79 @@ func CreateChat(ctx context.Context, a model.Actor, title string) (model.Chat, e
 	if err != nil {
 		return model.Chat{}, err
 	}
-	Publish(ctx, a.OwnerID, PushChat, model.WireChat(c, busy))
+	Publish(ctx, a.OwnerID, PushChat, model.WireChat(c, false))
 	return c, nil
+}
+
+func RenameChat(ctx context.Context, a model.Actor, chatID model.ID, title string) (protocol.Chat, error) {
+	if err := requireHuman(a); err != nil {
+		return protocol.Chat{}, err
+	}
+	title = firstLine(title)
+	if title == "" || len([]rune(title)) > 60 {
+		return protocol.Chat{}, fmt.Errorf("%w: chat title must have 1 to 60 characters", errs.ErrInvalid)
+	}
+	var out protocol.Chat
+	err := model.Atomic(ctx, func(tx *sql.Tx) error {
+		c, err := model.GetChat(ctx, tx, chatID)
+		if err != nil {
+			return err
+		}
+		if err := owned(a, c.OwnerID); err != nil {
+			return err
+		}
+		c.Title = title
+		if err := model.SaveChat(ctx, tx, c); err != nil {
+			return err
+		}
+		out, err = wireChatState(ctx, tx, c)
+		return err
+	})
+	if err == nil {
+		Publish(ctx, a.OwnerID, PushChat, out)
+	}
+	return out, err
+}
+
+func wireChatState(ctx context.Context, db model.Querier, c model.Chat) (protocol.Chat, error) {
+	out := model.WireChat(c, false)
+	if c.SessionID == "" {
+		return out, nil
+	}
+	ses, err := model.GetSession(ctx, db, c.SessionID)
+	if errors.Is(err, errs.ErrNotFound) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	sent, queued, err := model.ChatInputActivity(ctx, db, ses.ID)
+	out.Busy = ses.Live && (ses.State == ir.SessionBusy || sent)
+	out.Queued = queued
+	return out, err
+}
+
+func queueChatUpdate(ctx context.Context, db model.Querier, ses model.Session, post *afterCommit) error {
+	if ses.TaskID != "" {
+		return nil
+	}
+	c, err := model.GetChatBySession(ctx, db, ses.ID)
+	if errors.Is(err, errs.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return queueChatPush(ctx, db, c, post)
+}
+
+func queueChatPush(ctx context.Context, db model.Querier, c model.Chat, post *afterCommit) error {
+	out, err := wireChatState(ctx, db, c)
+	if err != nil {
+		return err
+	}
+	post.add(func() { Publish(context.WithoutCancel(ctx), c.OwnerID, PushChat, out) })
+	return nil
 }
 
 func SendToSuperChat(ctx context.Context, a model.Actor, chatID model.ID, text string, mode ir.InputMode) (model.Message, error) {
@@ -167,8 +235,6 @@ func SendToSuperChat(ctx context.Context, a model.Actor, chatID model.ID, text s
 		}); err != nil {
 			return err
 		}
-		updatedChat := chat
-		post.add(func() { Publish(context.WithoutCancel(ctx), a.OwnerID, PushChat, model.WireChat(updatedChat, true)) })
 		return queueSessionInputsFor(ctx, tx, a.OwnerID, ses, ag, &post)
 	})
 	if err != nil {
@@ -315,14 +381,16 @@ func superEvent(ctx context.Context, tx *sql.Tx, ses model.Session, ev ir.Event,
 	if err != nil {
 		return err
 	}
-	if chatID != "" {
-		if chat, err := model.GetChat(ctx, tx, chatID); err == nil {
-			chat.UpdatedAt = clock()
-			if err := model.SaveChat(ctx, tx, chat); err == nil {
-				busy, _ := chatBusy(ctx, tx, ses)
-				post.add(func() { Publish(context.WithoutCancel(ctx), m.OwnerID, PushChat, model.WireChat(chat, busy)) })
-			}
+	if chat, err := model.GetChat(ctx, tx, chatID); err == nil {
+		chat.UpdatedAt = clock()
+		if err := model.SaveChat(ctx, tx, chat); err != nil {
+			return err
 		}
+		if err := queueChatPush(ctx, tx, chat, post); err != nil {
+			return err
+		}
+	} else if chatID != "" {
+		return err
 	}
 	post.add(func() { Publish(context.WithoutCancel(ctx), m.OwnerID, PushMessage, model.WireMessage(msg)) })
 	return nil
@@ -370,6 +438,13 @@ func toSuper(ctx context.Context, tx *sql.Tx, owner, chatID model.ID, head, text
 		return err
 	}
 	post.add(func() { Publish(context.WithoutCancel(ctx), owner, PushMessage, model.WireMessage(msg)) })
+	if resolvedChatID != "" {
+		chat, err := model.GetChat(ctx, tx, resolvedChatID)
+		if err != nil {
+			return err
+		}
+		return queueChatPush(ctx, tx, chat, post)
+	}
 	return nil
 }
 

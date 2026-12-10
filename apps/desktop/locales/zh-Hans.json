@@ -331,6 +331,13 @@
   "showMore": "还有 {count} 个",
   "showLess": "收起",
   "sideChats": "对话",
+  "chatQueued": "排队中",
+  "chatRename": "修改对话标题",
+  "chatTitle": "对话标题",
+  "chatNotFound": "找不到对话",
   "chatNew": "新建对话",
-  "chatUntitled": "新对话"
+  "chatUntitled": "新对话",
+  "copyLocalPath": "复制文件路径",
+  "revealLocalFile": "在 Finder 中显示",
+  "copyHeaderText": "复制标题文字"
 }

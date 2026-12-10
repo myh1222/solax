@@ -61,12 +61,12 @@ func (s *State) touch(id string) *session {
 	return ses
 }
 
-func (s *State) SuperCommands() []ir.Command {
+func (s *State) SuperCommands(sessionID string) []ir.Command {
 	ag, ok := s.SuperAgent()
 	if !ok {
 		return nil
 	}
-	return ir.FilterCommands(s.commandsFor(ag, s.data.super.Session), ir.CommandScopeSuper)
+	return ir.FilterCommands(s.commandsFor(ag, sessionID), ir.CommandScopeSuper)
 }
 
 func (s *State) TaskCommands(j protocol.Task) []ir.Command {
@@ -102,12 +102,12 @@ func (s *State) sessionCommands(id string) []ir.Command {
 	return nil
 }
 
-func (s *State) SuperCanSteer() bool {
+func (s *State) SuperCanSteer(sessionID string) bool {
 	ag, ok := s.SuperAgent()
 	if !ok {
 		return false
 	}
-	return s.capsFor(ag, s.data.super.Session).Native[ir.ModeSteer]
+	return s.capsFor(ag, sessionID).Native[ir.ModeSteer]
 }
 
 func (s *State) TaskCanSteer(j protocol.Task) bool {

@@ -12,6 +12,7 @@ import (
 )
 
 func SessionStateChanged(ctx context.Context, machineID model.ID, r protocol.SessionStateReport) error {
+	var post afterCommit
 	err := model.Atomic(ctx, func(tx *sql.Tx) error {
 		ses, err := sessionOn(ctx, tx, machineID, model.ID(r.SessionID))
 		if err != nil {
@@ -25,9 +26,13 @@ func SessionStateChanged(ctx context.Context, machineID model.ID, r protocol.Ses
 		if r.Ref != nil {
 			ses.Ref = r.Ref
 		}
-		return model.SaveSession(ctx, tx, ses)
+		if err := model.SaveSession(ctx, tx, ses); err != nil {
+			return err
+		}
+		return queueChatUpdate(ctx, tx, ses, &post)
 	})
 	if err == nil {
+		post.run()
 		Wake()
 	}
 	return err
@@ -76,7 +81,7 @@ func SessionEvent(ctx context.Context, machineID model.ID, se protocol.SessionEv
 				ses.Ref = &ref
 			}
 		case ir.SessionUpdated, ir.SessionReset:
-			if ev.Session != nil && ev.Session.Ref.NativeID != "" {
+			if ev.Session != nil && (ev.Type == ir.SessionReset || ev.Session.Ref.NativeID != "") {
 				ref := ev.Session.Ref
 				ses.Ref = &ref
 			}
@@ -104,14 +109,21 @@ func SessionEvent(ctx context.Context, machineID model.ID, se protocol.SessionEv
 				return err
 			}
 		}
+		ses.UpdatedAt = now
+		if err := model.SaveSession(ctx, tx, ses); err != nil {
+			return err
+		}
 		if consumed {
 			if err := queueSessionInputsFor(ctx, tx, m.OwnerID, ses, ag, &post); err != nil {
 				return err
 			}
-		}
-		ses.UpdatedAt = now
-		if err := model.SaveSession(ctx, tx, ses); err != nil {
-			return err
+		} else {
+			switch ev.Type {
+			case ir.SessionStarted, ir.TurnStarted, ir.TurnCompleted, ir.CommandCompleted, ir.SessionExitedEvent:
+				if err := queueChatUpdate(ctx, tx, ses, &post); err != nil {
+					return err
+				}
+			}
 		}
 		if ses.TaskID == "" {
 			return superEvent(ctx, tx, ses, ev, &post)
@@ -236,7 +248,9 @@ func CancelSessionInput(ctx context.Context, a model.Actor, sessionID, inputID m
 			}
 			msgID := string(in.MessageID)
 			owner := m.OwnerID
-			post.add(func() { Publish(context.WithoutCancel(ctx), owner, PushMessageDeleted, protocol.MessageDeleted{ID: msgID}) })
+			post.add(func() {
+				Publish(context.WithoutCancel(ctx), owner, PushMessageDeleted, protocol.MessageDeleted{ID: msgID})
+			})
 		}
 		return queueSessionInputsFor(ctx, tx, m.OwnerID, ses, ag, &post)
 	})
@@ -347,5 +361,5 @@ func queueSessionInputsFor(ctx context.Context, db model.Querier, owner model.ID
 		Inputs:    wirePendingInputs(ins),
 	}
 	post.add(func() { Publish(context.WithoutCancel(ctx), owner, PushSessionInputs, note) })
-	return nil
+	return queueChatUpdate(ctx, db, ses, post)
 }

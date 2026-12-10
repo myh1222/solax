@@ -769,3 +769,96 @@ func TestSessionStagingQueueAndSteer(t *testing.T) {
 		t.Fatalf("super turn = %q, want steer super and not drop super msg", gotSuper)
 	}
 }
+
+func TestSuperChatsQueueEvictAndResume(t *testing.T) {
+	r := newRig(t, func(_ *rig, _ agent.SessionSpec, text string) string { return "reply: " + text },
+		func(f *agenttest.FakeRuntime) { f.TurnDelay = 600 * time.Millisecond })
+	ctx := context.Background()
+	if _, err := r.client.CreateAgent(ctx, protocol.CreateAgentRequest{
+		Machine: "mac", Name: "router", Runtime: ir.KindClaude, Super: true, MaxConcurrent: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	newChat := func(title string) protocol.Chat {
+		t.Helper()
+		ch, err := r.client.CreateSuperChat(ctx, title)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ch
+	}
+	a, b := newChat("A"), newChat("B")
+	lookup := func(id string) protocol.Chat {
+		t.Helper()
+		cs, err := r.client.SuperChats(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range cs {
+			if c.ID == id {
+				return c
+			}
+		}
+		t.Fatalf("missing chat %s", id)
+		return protocol.Chat{}
+	}
+	send := func(ch protocol.Chat, text string) {
+		t.Helper()
+		if _, err := r.client.SendToSuperChat(ctx, ch.ID, text, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitReply := func(ch protocol.Chat, text string) {
+		t.Helper()
+		waitFor(t, "reply and idle chat", func() bool {
+			msgs, err := r.client.SuperChatMessages(ctx, ch.ID, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range msgs {
+				if m.Author.Kind == "super" && m.Text == "reply: "+text {
+					state := lookup(ch.ID)
+					return !state.Busy && !state.Queued
+				}
+			}
+			return false
+		})
+	}
+	send(a, "first")
+	waitFor(t, "A running", func() bool { return lookup(a.ID).Busy })
+	send(b, "second")
+	if got := lookup(b.ID); got.Busy || !got.Queued {
+		t.Fatalf("B should be queued while A runs: %+v", got)
+	}
+	waitReply(a, "first")
+	waitReply(b, "second")
+	send(a, "third")
+	waitReply(a, "third")
+	starts := r.fake.Starts()
+	if len(starts) != 3 || starts[2].SessionID != a.SessionID || starts[2].Resume == nil || starts[2].Resume.NativeID != "native-"+a.SessionID {
+		t.Fatalf("A was not resumed after eviction: %+v", starts)
+	}
+}
+
+func TestRenameSuperChatRoundTrip(t *testing.T) {
+	r := newRig(t, func(_ *rig, _ agent.SessionSpec, text string) string { return text })
+	ctx := context.Background()
+	a, err := r.client.CreateSuperChat(ctx, "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.client.RenameSuperChat(ctx, a.ID, "   新标题   ")
+	if err != nil || got.Title != "新标题" || got.ID != a.ID || got.SessionID != a.SessionID || !got.UpdatedAt.Equal(a.UpdatedAt) {
+		t.Fatalf("rename = %+v, %v", got, err)
+	}
+	if _, err := r.client.RenameSuperChat(ctx, a.ID, " "); err == nil {
+		t.Fatal("blank rename succeeded")
+	}
+	if _, err := r.client.RenameSuperChat(ctx, a.ID, strings.Repeat("字", 61)); err == nil {
+		t.Fatal("long rename succeeded")
+	}
+	chats, err := r.client.SuperChats(ctx)
+	if err != nil || len(chats) != 1 || chats[0].Title != "新标题" {
+		t.Fatalf("chats = %+v, %v", chats, err)
+	}
+}

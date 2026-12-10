@@ -21,9 +21,7 @@ func (s *Shell) TaskEnded(j protocol.Task, notify bool) {
 		return
 	}
 	title, body := locales.NotifyDone(j.Agent), j.Title
-	if j.Number > 0 {
-		body = j.Code() + " · " + body
-	}
+	body = j.Label(body)
 	if j.State == protocol.TaskFailed {
 		title = locales.NotifyFailed(j.Agent)
 		if j.Error != "" {

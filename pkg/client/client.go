@@ -123,6 +123,11 @@ func (c *Client) CreateSuperChat(ctx context.Context, title string) (protocol.Ch
 	return out, c.do(ctx, http.MethodPost, "/v1/super/chats", nil, protocol.CreateChatRequest{Title: title}, &out)
 }
 
+func (c *Client) RenameSuperChat(ctx context.Context, chatID, title string) (protocol.Chat, error) {
+	var out protocol.Chat
+	return out, c.do(ctx, http.MethodPatch, "/v1/super/chats/"+url.PathEscape(chatID), nil, protocol.RenameChatRequest{Title: title}, &out)
+}
+
 func (c *Client) SuperMessages(ctx context.Context, since int64) ([]protocol.Message, error) {
 	return c.SuperChatMessages(ctx, "", since)
 }

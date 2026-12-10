@@ -24,8 +24,8 @@ func Track(src Observable) *ui.Signal[uint64] {
 	c := ui.Current()
 	hidden := c.WindowHidden()
 	var dirty atomic.Bool
-	ui.Effect(func() {
-		if !hidden.Get() && dirty.Swap(false) {
+	ui.Watch(hidden.Get, func(isHidden, _ bool) {
+		if !isHidden && dirty.Swap(false) {
 			sig.Update(func(v uint64) uint64 { return v + 1 })
 		}
 	})

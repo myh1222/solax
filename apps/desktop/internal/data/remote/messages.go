@@ -49,6 +49,16 @@ func (s *State) UpsertChat(c protocol.Chat) {
 	s.notify()
 }
 
+func (s *State) ApplyChatTitle(id, title string) {
+	for i, c := range s.data.chats {
+		if c.ID == id {
+			s.data.chats[i].Title = title
+			s.notify()
+			return
+		}
+	}
+}
+
 func (s *State) Messages() []protocol.Message { return s.data.messages }
 
 func (s *State) MessagesInChat(chatID string) []protocol.Message {

@@ -111,7 +111,7 @@ func TestSuperAndTaskCommands(t *testing.T) {
 		{ID: "a_wrk", Name: "coder", Runtime: ir.KindClaude, MachineID: "mac_1"},
 	}
 
-	if got := s.SuperCommands(); len(got) != 3 || got[0].Name != "new" {
+	if got := s.SuperCommands(""); len(got) != 3 || got[0].Name != "new" {
 		t.Fatalf("SuperCommands from probe = %+v, want 3 commands", got)
 	}
 	task := protocol.Task{ID: "tsk_1", AgentID: "a_wrk", Agent: "coder", SessionID: "ses_w"}
@@ -255,7 +255,7 @@ func TestSessionInputsSyncAndMessageDelete(t *testing.T) {
 	})
 	s, l, _ := connected(t, sv)
 
-	if !s.SuperCanSteer() {
+	if !s.SuperCanSteer(s.Super().Session) {
 		t.Fatal("SuperCanSteer = false, want true for codex")
 	}
 	if s.TaskCanSteer(protocol.Task{ID: "t1", AgentID: "a_wrk", SessionID: "ses_1"}) {

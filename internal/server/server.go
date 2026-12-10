@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/austiecodes/solax/internal/auth"
+	"github.com/austiecodes/solax/internal/errs"
 	"github.com/austiecodes/solax/internal/server/delivery"
 	"github.com/austiecodes/solax/internal/server/hub"
 	"github.com/austiecodes/solax/internal/server/model"
@@ -27,16 +28,26 @@ type Config struct {
 	Secret []byte
 }
 
-func Init(ctx context.Context, cfg Config, clientName string) (token string, err error) {
+func Init(ctx context.Context, cfg Config, clientName string) (string, error) {
+	return initClient(ctx, cfg, clientName, false)
+}
+
+// RecoverInit issues a token when local bootstrap did not save its first token.
+func RecoverInit(ctx context.Context, cfg Config, clientName string) (string, error) {
+	return initClient(ctx, cfg, clientName, true)
+}
+
+func initClient(ctx context.Context, cfg Config, clientName string, recoverOwner bool) (string, error) {
 	if err := model.Open(ctx, cfg.DBPath); err != nil {
 		return "", err
 	}
 	defer model.Close()
 	owner, err := service.InitOwner(ctx)
-	if err != nil {
+	if err != nil && !(recoverOwner && errors.Is(err, errs.ErrConflict)) {
 		return "", err
 	}
-	token, _, err = auth.CreateClient(ctx, owner.ID, clientName)
+	// An empty owner ID resolves to the owner that already exists.
+	token, _, err := auth.CreateClient(ctx, owner.ID, clientName)
 	return token, err
 }
 

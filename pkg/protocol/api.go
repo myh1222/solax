@@ -126,6 +126,17 @@ func TaskCode(number int, fallback string) string {
 
 func (j Task) Code() string { return TaskCode(j.Number, j.ID) }
 
+// Label puts the task number before text. It returns text for an unnumbered task.
+func (j Task) Label(text string) string {
+	if j.Number <= 0 {
+		return text
+	}
+	if text == "" {
+		return j.Code()
+	}
+	return j.Code() + " · " + text
+}
+
 func ParseTaskNumber(ref string) (int, bool) {
 	s := strings.TrimSpace(ref)
 	if s == "" {
@@ -235,12 +246,17 @@ type Chat struct {
 	SessionID string    `json:"session_id"`
 	Title     string    `json:"title"`
 	Busy      bool      `json:"busy"`
+	Queued    bool      `json:"queued,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
 type CreateChatRequest struct {
 	Title string `json:"title,omitempty"`
+}
+
+type RenameChatRequest struct {
+	Title string `json:"title"`
 }
 
 type Message struct {

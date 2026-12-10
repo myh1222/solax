@@ -84,9 +84,7 @@ func (o *Overlay) taskItems() []item {
 		j := &tasks[i]
 		id := j.ID
 		detail := j.Agent + " · " + text.StateWord(string(j.State)) + " · " + text.Ago(j.CreatedAt)
-		if j.Number > 0 {
-			detail = j.Code() + " · " + detail
-		}
+		detail = j.Label(detail)
 		out = append(out, item{
 			group: locales.NavTasks(), title: j.Title,
 			detail: detail,

@@ -56,10 +56,7 @@ func (p *Page) View(r *ui.Route) {
 	r.Title(func() string {
 		_ = rev.Get()
 		if j, ok := p.rem.Task(id); ok {
-			if j.Number > 0 {
-				return j.Code() + " · " + j.Title
-			}
-			return j.Title
+			return j.Label(j.Title)
 		}
 		return id
 	})
@@ -104,10 +101,7 @@ func (p *Page) detail(id string, rev *ui.Signal[uint64]) {
 		SubFunc: func() string {
 			j := task()
 			sub := j.Agent + " · " + text.StateWord(string(j.State))
-			if j.Number > 0 {
-				sub = j.Code() + " · " + sub
-			}
-			return sub
+			return j.Label(sub)
 		},
 		Actions: func() {
 			ui.Show(func() bool { return task().State.Active() }, func() {
