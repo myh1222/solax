@@ -33,6 +33,7 @@ const (
 type Message struct {
 	ID        ID
 	OwnerID   ID
+	ChatID    ID
 	Seq       int64
 	Author    Author
 	Kind      MessageKind
@@ -40,7 +41,7 @@ type Message struct {
 	CreatedAt time.Time
 }
 
-const messageCols = `id, owner_id, seq, author_kind, author_id, kind, text, created_at`
+const messageCols = `id, owner_id, chat_id, seq, author_kind, author_id, kind, text, created_at`
 
 func GetMessage(ctx context.Context, db Querier, id ID) (Message, error) {
 	return scanMessage(db.QueryRowContext(ctx, `SELECT `+messageCols+` FROM messages WHERE id = ?`, id))
@@ -55,12 +56,17 @@ func AppendMessage(ctx context.Context, db QueryExecutor, m Message) (Message, e
 	if err != nil {
 		return m, mapErr(err)
 	}
-	_, err = exec(ctx, db, `INSERT INTO messages(`+messageCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.ID, m.OwnerID, m.Seq, m.Author.Kind, m.Author.ID, m.Kind, m.Text, ms(m.CreatedAt))
+	_, err = exec(ctx, db, `INSERT INTO messages(`+messageCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ID, m.OwnerID, m.ChatID, m.Seq, m.Author.Kind, m.Author.ID, m.Kind, m.Text, ms(m.CreatedAt))
 	return m, err
 }
 
-func ListMessages(ctx context.Context, db Querier, ownerID ID, since int64, limit int) ([]Message, error) {
+func ListMessages(ctx context.Context, db Querier, ownerID ID, chatID ID, since int64, limit int) ([]Message, error) {
+	if chatID != "" {
+		rows, err := db.QueryContext(ctx, `SELECT `+messageCols+` FROM messages WHERE owner_id = ? AND chat_id = ? AND seq > ?
+			ORDER BY seq LIMIT ?`, ownerID, chatID, since, limitOr(limit))
+		return collect(rows, err, scanMessage)
+	}
 	rows, err := db.QueryContext(ctx, `SELECT `+messageCols+` FROM messages WHERE owner_id = ? AND seq > ?
 		ORDER BY seq LIMIT ?`, ownerID, since, limitOr(limit))
 	return collect(rows, err, scanMessage)
@@ -75,7 +81,7 @@ func scanMessage(s scanner) (Message, error) {
 	var m Message
 	var authorKind, kind string
 	var created int64
-	if err := s.Scan(&m.ID, &m.OwnerID, &m.Seq, &authorKind, &m.Author.ID, &kind, &m.Text, &created); err != nil {
+	if err := s.Scan(&m.ID, &m.OwnerID, &m.ChatID, &m.Seq, &authorKind, &m.Author.ID, &kind, &m.Text, &created); err != nil {
 		return m, mapErr(err)
 	}
 	m.Author.Kind, m.Kind, m.CreatedAt = AuthorKind(authorKind), MessageKind(kind), tm(created)

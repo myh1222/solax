@@ -8,6 +8,7 @@ import (
 type Workflow struct {
 	ID          ID
 	OwnerID     ID
+	ChatID      ID
 	RequestedBy AuthorKind
 	Name        string
 	Title       string
@@ -24,17 +25,17 @@ type Workflow struct {
 	UpdatedAt   time.Time
 }
 
-const workflowCols = `id, owner_id, requested_by, name, title, source, args_json, meta_json, resume_from, state, result, error, logs,
+const workflowCols = `id, owner_id, chat_id, requested_by, name, title, source, args_json, meta_json, resume_from, state, result, error, logs,
 	log_seq, created_at, updated_at`
 
 func SaveWorkflow(ctx context.Context, db Executor, w Workflow) error {
 	if w.MetaJSON == "" {
 		w.MetaJSON = "{}"
 	}
-	_, err := exec(ctx, db, `INSERT INTO workflows(`+workflowCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := exec(ctx, db, `INSERT INTO workflows(`+workflowCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET state = excluded.state, result = excluded.result, error = excluded.error,
 			logs = excluded.logs, log_seq = excluded.log_seq, updated_at = excluded.updated_at`,
-		w.ID, w.OwnerID, w.RequestedBy, w.Name, w.Title, w.Source, w.ArgsJSON, w.MetaJSON, w.ResumeFrom, w.State, w.Result,
+		w.ID, w.OwnerID, w.ChatID, w.RequestedBy, w.Name, w.Title, w.Source, w.ArgsJSON, w.MetaJSON, w.ResumeFrom, w.State, w.Result,
 		w.Error, w.Logs, w.LogSeq, ms(w.CreatedAt), ms(w.UpdatedAt))
 	return err
 }
@@ -58,7 +59,7 @@ func scanWorkflow(s scanner) (Workflow, error) {
 	var w Workflow
 	var by, state string
 	var created, updated int64
-	if err := s.Scan(&w.ID, &w.OwnerID, &by, &w.Name, &w.Title, &w.Source, &w.ArgsJSON, &w.MetaJSON, &w.ResumeFrom, &state,
+	if err := s.Scan(&w.ID, &w.OwnerID, &w.ChatID, &by, &w.Name, &w.Title, &w.Source, &w.ArgsJSON, &w.MetaJSON, &w.ResumeFrom, &state,
 		&w.Result, &w.Error, &w.Logs, &w.LogSeq, &created, &updated); err != nil {
 		return w, mapErr(err)
 	}

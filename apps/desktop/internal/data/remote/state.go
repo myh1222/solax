@@ -60,8 +60,10 @@ type data struct {
 	syncing bool
 	held    []protocol.Push
 
+	chats     []protocol.Chat
 	messages  []protocol.Message
 	super     Super
+	waiting   map[string]bool
 	tasks     []protocol.Task
 	extra     map[string]*entry[protocol.Task]
 	agents    []protocol.Agent
@@ -75,6 +77,7 @@ type data struct {
 
 func newData() data {
 	return data{
+		waiting:  map[string]bool{},
 		extra:    map[string]*entry[protocol.Task]{},
 		items:    map[string]*entry[protocol.WorkflowItem]{},
 		sessions: map[string]*session{},

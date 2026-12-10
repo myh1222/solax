@@ -87,7 +87,12 @@ func StartWorkflow(ctx context.Context, a model.Actor, r protocol.StartWorkflowR
 	if w.Title == "" {
 		w.Title = "untitled"
 	}
-	err = model.Atomic(ctx, func(tx *sql.Tx) error { return model.SaveWorkflow(ctx, tx, w) })
+	err = model.Atomic(ctx, func(tx *sql.Tx) error {
+		if a.Kind == model.AuthorSuper && a.SessionID != "" {
+			w.ChatID = resolveChatID(ctx, tx, a.OwnerID, a.SessionID)
+		}
+		return model.SaveWorkflow(ctx, tx, w)
+	})
 	if err != nil {
 		return model.Workflow{}, err
 	}
@@ -195,7 +200,7 @@ func CancelWorkflow(ctx context.Context, a model.Actor, id model.ID) (model.Work
 			return err
 		}
 		if a.Kind != model.AuthorSuper && w.RequestedBy == model.AuthorSuper {
-			return toSuper(ctx, tx, w.OwnerID, workflowHead(w, "cancelled by the user"), "", ir.ModeNote, &post)
+			return toSuper(ctx, tx, w.OwnerID, w.ChatID, workflowHead(w, "cancelled by the user"), "", ir.ModeNote, &post)
 		}
 		return nil
 	})
@@ -442,9 +447,10 @@ func FinishWorkflow(ctx context.Context, id model.ID, result json.RawMessage, fa
 
 func tellRequester(ctx context.Context, tx *sql.Tx, w model.Workflow, head, text string, post *afterCommit) error {
 	if w.RequestedBy == model.AuthorSuper {
-		return toSuper(ctx, tx, w.OwnerID, head, text, ir.ModeFollowUp, post)
+		return toSuper(ctx, tx, w.OwnerID, w.ChatID, head, text, ir.ModeFollowUp, post)
 	}
-	msg, err := appendSuper(ctx, tx, w.OwnerID, model.Author{Kind: model.AuthorSystem}, model.MessageSystem, head)
+	chatID := resolveChatID(ctx, tx, w.OwnerID, "")
+	msg, err := appendSuper(ctx, tx, w.OwnerID, chatID, model.Author{Kind: model.AuthorSystem}, model.MessageSystem, head)
 	if err != nil {
 		return err
 	}

@@ -466,7 +466,7 @@ func TestSessionResetStartsFreshConversation(t *testing.T) {
 	if err := service.SessionEvent(ctx, mac.ID, protocol.SessionEvent{Channel: protocol.ChannelReliable, Event: reset}); err != nil {
 		t.Fatal(err)
 	}
-	msgs, err := service.SuperMessages(ctx, e.human, 0, 100)
+	msgs, err := service.SuperMessages(ctx, e.human, "", 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}

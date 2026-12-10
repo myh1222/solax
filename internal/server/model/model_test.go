@@ -159,7 +159,7 @@ func TestMessageSeqs(t *testing.T) {
 	wg.Wait()
 
 	err := Snapshot(ctx, func(tx *sql.Tx) error {
-		all, err := ListMessages(ctx, tx, o.ID, 0, 0)
+		all, err := ListMessages(ctx, tx, o.ID, "", 0, 0)
 		if err != nil {
 			return err
 		}
@@ -171,11 +171,11 @@ func TestMessageSeqs(t *testing.T) {
 				t.Fatalf("message %d has seq %d", i, m.Seq)
 			}
 		}
-		tail, err := ListMessages(ctx, tx, o.ID, n-5, 2)
+		tail, err := ListMessages(ctx, tx, o.ID, "", n-5, 2)
 		if err != nil || len(tail) != 2 || tail[0].Seq != n-4 {
 			t.Fatalf("Since tail = %+v, %v", tail, err)
 		}
-		if other, err := ListMessages(ctx, tx, "own_x", 0, 0); err != nil || len(other) != 0 {
+		if other, err := ListMessages(ctx, tx, "own_x", "", 0, 0); err != nil || len(other) != 0 {
 			t.Fatalf("other owner = %+v, %v", other, err)
 		}
 		return nil
@@ -246,7 +246,7 @@ func TestMigrateDropsTasks(t *testing.T) {
 	}
 	defer Close()
 	err = Snapshot(ctx, func(tx *sql.Tx) error {
-		msgs, err := ListMessages(ctx, tx, "own_1", 0, 0)
+		msgs, err := ListMessages(ctx, tx, "own_1", "", 0, 0)
 		if err != nil || len(msgs) != 1 || msgs[0].Text != "hello super" {
 			t.Fatalf("messages = %+v, %v", msgs, err)
 		}

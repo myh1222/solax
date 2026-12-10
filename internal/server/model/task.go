@@ -17,6 +17,7 @@ type Task struct {
 	RequestedBy AuthorKind
 	TurnBy      AuthorKind
 	WorkflowID  ID
+	ChatID      ID
 	Title       string
 	Prompt      string
 	State       TaskState
@@ -28,7 +29,7 @@ type Task struct {
 
 func (j Task) Code() string { return protocol.TaskCode(j.Number, string(j.ID)) }
 
-const taskCols = `id, number, owner_id, agent_id, project_id, session_id, requested_by, turn_by, workflow_id, title, prompt, state, result, error, created_at, updated_at`
+const taskCols = `id, number, owner_id, agent_id, project_id, session_id, requested_by, turn_by, workflow_id, chat_id, title, prompt, state, result, error, created_at, updated_at`
 
 func GetTask(ctx context.Context, db Querier, id ID) (Task, error) {
 	return scanTask(db.QueryRowContext(ctx, `SELECT `+taskCols+` FROM tasks WHERE id = ?`, id))
@@ -47,10 +48,10 @@ func NextTaskNumber(ctx context.Context, db Querier, ownerID ID) (int, error) {
 }
 
 func SaveTask(ctx context.Context, db Executor, j Task) error {
-	_, err := exec(ctx, db, `INSERT INTO tasks(`+taskCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := exec(ctx, db, `INSERT INTO tasks(`+taskCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET turn_by = excluded.turn_by, state = excluded.state, result = excluded.result, error = excluded.error,
 			title = excluded.title, updated_at = excluded.updated_at`,
-		j.ID, j.Number, j.OwnerID, j.AgentID, j.ProjectID, j.SessionID, j.RequestedBy, j.TurnBy, j.WorkflowID, j.Title, j.Prompt, j.State, j.Result, j.Error,
+		j.ID, j.Number, j.OwnerID, j.AgentID, j.ProjectID, j.SessionID, j.RequestedBy, j.TurnBy, j.WorkflowID, j.ChatID, j.Title, j.Prompt, j.State, j.Result, j.Error,
 		ms(j.CreatedAt), ms(j.UpdatedAt))
 	return err
 }
@@ -65,7 +66,7 @@ func scanTask(s scanner) (Task, error) {
 	var j Task
 	var by, turn, state string
 	var created, updated int64
-	if err := s.Scan(&j.ID, &j.Number, &j.OwnerID, &j.AgentID, &j.ProjectID, &j.SessionID, &by, &turn, &j.WorkflowID, &j.Title, &j.Prompt, &state, &j.Result, &j.Error, &created, &updated); err != nil {
+	if err := s.Scan(&j.ID, &j.Number, &j.OwnerID, &j.AgentID, &j.ProjectID, &j.SessionID, &by, &turn, &j.WorkflowID, &j.ChatID, &j.Title, &j.Prompt, &state, &j.Result, &j.Error, &created, &updated); err != nil {
 		return j, mapErr(err)
 	}
 	j.RequestedBy, j.TurnBy, j.State, j.CreatedAt, j.UpdatedAt = AuthorKind(by), AuthorKind(turn), TaskState(state), tm(created), tm(updated)

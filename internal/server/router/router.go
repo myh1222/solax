@@ -63,6 +63,8 @@ func New(daemon http.Handler, st *stream.Stream) *gin.Engine {
 	workflows.POST("/:workflow/answer", controller.AnswerWorkflow)
 
 	super := v1.Group("/super")
+	super.GET("/chats", middleware.RequireKind(auth.KindClient), controller.ListSuperChats)
+	super.POST("/chats", middleware.RequireKind(auth.KindClient), controller.CreateSuperChat)
 	super.GET("/messages", middleware.RequireKind(auth.KindClient), controller.ListSuperMessages)
 	super.POST("/messages", middleware.RequireKind(auth.KindClient), controller.SendToSuper)
 	super.POST("/interrupt", middleware.RequireKind(auth.KindClient), controller.InterruptSuper)

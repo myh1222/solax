@@ -678,5 +678,17 @@
   "showLess": "Show less",
   "@showLess": {
     "description": "Button under a long sidebar list that hides the rows again."
+  },
+  "sideChats": "Chats",
+  "@sideChats": {
+    "description": "Sidebar heading over Super Agent chat conversations."
+  },
+  "chatNew": "New chat",
+  "@chatNew": {
+    "description": "Button label to start a new Super Agent chat conversation."
+  },
+  "chatUntitled": "New chat",
+  "@chatUntitled": {
+    "description": "Fallback title for a chat conversation that has no messages yet."
   }
 }

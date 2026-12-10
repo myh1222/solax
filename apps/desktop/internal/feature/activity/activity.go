@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"context"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -16,6 +17,7 @@ import (
 	"github.com/austiecodes/solax/apps/desktop/internal/kit/widget"
 	"github.com/austiecodes/solax/apps/desktop/internal/route"
 	"github.com/austiecodes/solax/apps/desktop/locales"
+	"github.com/austiecodes/solax/pkg/client"
 	"github.com/austiecodes/solax/pkg/protocol"
 )
 
@@ -118,6 +120,10 @@ func (sb *Sidebar) View(detail func() string) {
 	ui.Dynamic(func() {
 		_ = remRev.Get()
 		_ = inbRev.Get()
+		chats := sb.rem.Chats()
+		if len(chats) > 0 {
+			sb.chats(chats)
+		}
 		tasks, runs := sb.rem.Tasks(), sb.rem.Workflows().Runs
 		if len(tasks) == 0 && len(runs) == 0 {
 			return
@@ -144,6 +150,60 @@ func (sb *Sidebar) View(detail func() string) {
 			)
 		}
 	})
+}
+
+func (sb *Sidebar) chats(chats []protocol.Chat) {
+	ui.Row().Key("head-chats").Style(
+		s.Height(28), s.Margin(8, 0, 2, 0), s.Padding(0, 4, 0, 8), s.Gap(6), s.Align(s.Center),
+	).Children(func() {
+		ui.Text(locales.SideChats()).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(theme.TextFaint), s.SingleLine(true))
+		ui.Textf("%d", len(chats)).Style(s.FontSize(12), s.TextColor(theme.TextFaint), s.FontFeatures("tnum"))
+		ui.Spacer()
+		widget.IconButton(icon.Plus, locales.ChatNew(), sb.newChat)
+	})
+	open := sb.more.Has("chats")
+	for i, ch := range chats {
+		if i == 5 && !open {
+			break
+		}
+		sb.chatRow(ch)
+	}
+	if len(chats) > 5 {
+		moreButton("chats", len(chats)-5, open, func() { sb.more.Toggle("chats") })
+	}
+}
+
+func (sb *Sidebar) chatRow(ch protocol.Chat) {
+	title := ch.Title
+	if title == "" {
+		title = locales.ChatUntitled()
+	}
+	target := route.ChatID(ch.ID)
+	row := widget.SideRow("chat-"+ch.ID, nil).Label(title).Tooltip(title)
+	row.Children(func() {
+		ui.Row().Style(s.Width(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center)).Children(func() {
+			if ch.Busy {
+				widget.StatusIcon("running", false, 12)
+				return
+			}
+			ui.Icon(icon.Sparkles).Style(s.Width(13), s.Height(13), s.TextColor(theme.TextFaint))
+		})
+		ui.Text(title).Style(s.FontSize(13), s.TextColor(theme.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+		ui.Text(text.Since(ch.UpdatedAt)).Style(s.FontSize(12), s.TextColor(theme.TextFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+	})
+	row.OnClick(func() { sb.open(target) })
+}
+
+func (sb *Sidebar) newChat() {
+	sb.rem.Do(func(ctx context.Context, c *client.Client) (func(), error) {
+		ch, err := c.CreateSuperChat(ctx, "")
+		return func() {
+			sb.rem.UpsertChat(ch)
+			if ch.ID != "" {
+				sb.open(route.ChatID(ch.ID))
+			}
+		}, err
+	}, nil)
 }
 
 func days(items []work.Item, now time.Time) (today, yesterday, earlier []work.Item) {

@@ -67,7 +67,7 @@ type Claims struct {
 }
 
 func (c Claims) Actor() model.Actor {
-	a := model.Actor{ID: c.Subject, OwnerID: c.OwnerID}
+	a := model.Actor{ID: c.Subject, OwnerID: c.OwnerID, SessionID: c.SessionID}
 	switch {
 	case c.Kind == KindClient:
 		a.Kind = model.AuthorHuman

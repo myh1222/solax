@@ -60,10 +60,14 @@ func dispatch(ctx context.Context, tx *sql.Tx, a model.Actor, agentRef, projectR
 	if err != nil {
 		return model.Task{}, false, err
 	}
+	var chatID model.ID
+	if a.Kind == model.AuthorSuper && a.SessionID != "" {
+		chatID = resolveChatID(ctx, tx, a.OwnerID, a.SessionID)
+	}
 	now := clock()
 	j = model.Task{
 		ID: model.NewIDAt(model.PrefixTask, now), Number: num, OwnerID: a.OwnerID, AgentID: ag.ID, ProjectID: p.ID, SessionID: model.NewIDAt(model.PrefixSession, now),
-		RequestedBy: a.Kind, TurnBy: a.Kind, WorkflowID: workflow, Title: title, Prompt: prompt, State: model.TaskQueued,
+		RequestedBy: a.Kind, TurnBy: a.Kind, WorkflowID: workflow, ChatID: chatID, Title: title, Prompt: prompt, State: model.TaskQueued,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	if err := model.SaveSession(ctx, tx, model.Session{ID: j.SessionID, AgentID: ag.ID, TaskID: j.ID, State: model.SessionStopped, UpdatedAt: now}); err != nil {
@@ -151,7 +155,7 @@ func followUp(ctx context.Context, tx *sql.Tx, a model.Actor, taskID model.ID, t
 	mode = inputMode(j.State, mode)
 	turnBy, note := turnAfterInput(j, a.Kind, mode)
 	if note {
-		if err := superInput(ctx, tx, ir.ModeNote, inputNote(j, ag.Name, mode, text)); err != nil {
+		if _, err := superInput(ctx, tx, j.OwnerID, j.ChatID, ir.ModeNote, inputNote(j, ag.Name, mode, text)); err != nil {
 			return model.Task{}, err
 		}
 	}
@@ -284,7 +288,7 @@ func cancelTask(ctx context.Context, tx *sql.Tx, a model.Actor, j model.Task, po
 		}
 	})
 	if mode := cancelMode(j, a.Kind); mode != "" {
-		return j, toSuper(ctx, tx, j.OwnerID, fmt.Sprintf("[task %s] agent %s: cancelled by the user", taskTag(j), ag.Name), "", mode, post)
+		return j, toSuper(ctx, tx, j.OwnerID, j.ChatID, fmt.Sprintf("[task %s] agent %s: cancelled by the user", taskTag(j), ag.Name), "", mode, post)
 	}
 	return j, nil
 }

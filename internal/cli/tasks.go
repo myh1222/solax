@@ -213,7 +213,11 @@ func printMessage(w io.Writer, m protocol.Message) {
 }
 
 func chatCmd(g *globals) *cobra.Command {
-	return &cobra.Command{
+	var (
+		chatID  string
+		newChat bool
+	)
+	cmd := &cobra.Command{
 		Use:   "chat [message]",
 		Short: T("Talk to the Super Agent (each input line is one message)"),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -223,6 +227,13 @@ func chatCmd(g *globals) *cobra.Command {
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			if newChat {
+				ch, err := c.CreateSuperChat(ctx, "")
+				if err != nil {
+					return err
+				}
+				chatID = ch.ID
+			}
 			out := cmd.OutOrStdout()
 			go func() {
 				_ = follow(ctx, c, func(p protocol.Push) {
@@ -230,6 +241,9 @@ func chatCmd(g *globals) *cobra.Command {
 					case "super.message":
 						var m protocol.Message
 						if json.Unmarshal(p.Payload, &m) == nil && m.Author.Kind != "human" {
+							if chatID != "" && m.ChatID != "" && m.ChatID != chatID {
+								return
+							}
 							printMessage(out, m)
 						}
 					case "task":
@@ -244,7 +258,7 @@ func chatCmd(g *globals) *cobra.Command {
 				if strings.TrimSpace(text) == "" {
 					return nil
 				}
-				_, err := c.SendToSuper(ctx, text)
+				_, err := c.SendToSuperChat(ctx, chatID, text, "")
 				return err
 			}
 			if len(args) > 0 {
@@ -279,6 +293,9 @@ func chatCmd(g *globals) *cobra.Command {
 			}
 		},
 	}
+	cmd.Flags().StringVar(&chatID, "chat", "", T("chat ID to talk in (default: main chat)"))
+	cmd.Flags().BoolVar(&newChat, "new", false, T("start a new chat conversation"))
+	return cmd
 }
 
 func taskReplyCmd(g *globals) *cobra.Command {

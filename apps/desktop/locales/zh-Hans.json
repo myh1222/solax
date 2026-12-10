@@ -329,5 +329,8 @@
   "tagAsks": "等你回答",
   "tagFailed": "失败",
   "showMore": "还有 {count} 个",
-  "showLess": "收起"
+  "showLess": "收起",
+  "sideChats": "对话",
+  "chatNew": "新建对话",
+  "chatUntitled": "新对话"
 }

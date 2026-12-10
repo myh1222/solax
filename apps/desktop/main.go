@@ -65,6 +65,7 @@ func build(profiles *profile.Store, store *local.Store, readLocal func() (profil
 
 	chatPage := chat.New(rem, sh.Open)
 	sh.Add(shell.Main, "/chat", chatPage.View)
+	sh.Add(shell.Main, "/chat/{id}", chatPage.View)
 	sh.AddNav(nav(route.Chat(), "nav.chat", chatPage.Status))
 	cn.onSwitch(chatPage.Reset)
 

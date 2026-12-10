@@ -21,18 +21,22 @@ import (
 
 type Page struct {
 	rem      *remote.State
+	open     func(loc string)
 	viewer   transcript.Viewer
 	draft    *ui.Signal[string]
 	sending  *ui.Signal[bool]
+	creating *ui.Signal[bool]
 	stopping bool
 }
 
 func New(rem *remote.State, open func(loc string)) *Page {
 	return &Page{
-		rem:     rem,
-		viewer:  transcript.Viewer{Task: rem.Task, Run: rem.Run, Open: open},
-		draft:   ui.NewSignal(""),
-		sending: ui.NewSignal(false),
+		rem:      rem,
+		open:     open,
+		viewer:   transcript.Viewer{Task: rem.Task, Run: rem.Run, Open: open},
+		draft:    ui.NewSignal(""),
+		sending:  ui.NewSignal(false),
+		creating: ui.NewSignal(false),
 	}
 }
 
@@ -45,14 +49,36 @@ func (p *Page) Status() {
 	rev := widget.Track(p.rem)
 	ui.Show(func() bool {
 		_ = rev.Get()
-		return p.rem.Super().Busy
+		if p.rem.Super().Busy {
+			return true
+		}
+		for _, ch := range p.rem.Chats() {
+			if ch.Busy {
+				return true
+			}
+		}
+		return false
 	}, func() {
 		widget.StatusIcon("running", false, 12)
 	})
 }
 
+func (p *Page) resolveChat(paramID string) (chatID, sessionID, title string, busy bool) {
+	if paramID != "" {
+		if ch, ok := p.rem.Chat(paramID); ok {
+			return ch.ID, ch.SessionID, ch.Title, ch.Busy
+		}
+	}
+	if ch, ok := p.rem.DefaultChat(); ok {
+		return ch.ID, ch.SessionID, ch.Title, ch.Busy
+	}
+	sup := p.rem.Super()
+	return "", sup.Session, "", sup.Busy
+}
+
 func (p *Page) View(r *ui.Route) {
 	r.Title(locales.NavChat())
+	paramID := r.Param("id")
 	rev := widget.Track(p.rem)
 	rt := widget.Router()
 
@@ -63,33 +89,48 @@ func (p *Page) View(r *ui.Route) {
 	})
 	working := ui.NewMemo(func() bool {
 		_ = rev.Get()
-		sup := p.rem.Super()
-		return sup.Waiting || sup.Busy
+		_, sesID, _, chatBusy := p.resolveChat(paramID)
+		return chatBusy || p.rem.ChatWaiting(sesID)
 	})
 	busy := ui.NewMemo(func() bool { return p.sending.Get() || working.Get() })
 
 	widget.Header(widget.PageSpec{
-		Title: locales.NavChat(),
+		TitleFunc: func() string {
+			_ = rev.Get()
+			_, _, title, _ := p.resolveChat(paramID)
+			if title != "" {
+				return title
+			}
+			return locales.NavChat()
+		},
 		SubFunc: func() string {
 			_ = rev.Get()
+			chatID, _, _, _ := p.resolveChat(paramID)
 			switch {
 			case !ready.Get():
 				return locales.ChatNotSetUp()
 			case busy.Get():
 				return locales.ChatWorking()
-			case len(p.rem.Messages()) > 0:
-				return locales.ChatMessages(len(p.rem.Messages()))
+			case len(p.rem.MessagesInChat(chatID)) > 0:
+				return locales.ChatMessages(len(p.rem.MessagesInChat(chatID)))
 			}
 			return ""
+		},
+		Actions: func() {
+			ui.Show(ready, func() {
+				ui.Dynamic(func() {
+					widget.Button(locales.ChatNew(), widget.PlainButton, p.creating.Get(), p.newChat)
+				})
+			})
 		},
 	})
 
 	p.viewer.View(func() []transcript.Block {
 		_ = rev.Get()
-		sup := p.rem.Super()
-		ses := p.rem.Session(sup.Session)
+		chatID, sesID, _, chatBusy := p.resolveChat(paramID)
+		ses := p.rem.Session(sesID)
 		return transcript.WithWorking(
-			transcript.ChatBlocks(p.rem.Messages(), ses.Events, transcript.LiveItems(ses.Live), sup.Busy, ses.Inputs...),
+			transcript.ChatBlocks(p.rem.MessagesInChat(chatID), ses.Events, transcript.LiveItems(ses.Live), chatBusy, ses.Inputs...),
 			busy.Get(),
 		)
 	}, func() { p.empty(ready, rt) })
@@ -97,14 +138,22 @@ func (p *Page) View(r *ui.Route) {
 	widget.PendingTray(widget.PendingSpec{
 		Inputs: func() []protocol.PendingInput {
 			_ = rev.Get()
-			return p.rem.Session(p.rem.Super().Session).Inputs
+			_, sesID, _, _ := p.resolveChat(paramID)
+			return p.rem.Session(sesID).Inputs
 		},
 		CanSteer: func() bool {
 			_ = rev.Get()
-			return p.rem.Super().Busy && p.rem.SuperCanSteer()
+			_, _, _, chatBusy := p.resolveChat(paramID)
+			return chatBusy && p.rem.SuperCanSteer()
 		},
-		Steer:  func(id string) { p.steerInput(p.rem.Super().Session, id) },
-		Cancel: func(id string) { p.cancelInput(p.rem.Super().Session, id) },
+		Steer: func(id string) {
+			_, sesID, _, _ := p.resolveChat(paramID)
+			p.steerInput(sesID, id)
+		},
+		Cancel: func(id string) {
+			_, sesID, _, _ := p.resolveChat(paramID)
+			p.cancelInput(sesID, id)
+		},
 	})
 
 	widget.Composer{
@@ -119,8 +168,8 @@ func (p *Page) View(r *ui.Route) {
 		Busy:     p.sending.Get,
 		CanStop:  func() bool { return working.Get() && ready.Get() },
 		Focus:    true,
-		Send:     p.send,
-		Stop:     p.interrupt,
+		Send:     func(text string) { p.send(paramID, text) },
+		Stop:     func() { p.interrupt(paramID) },
 		Info: func() {
 			ui.Show(ready, func() {
 				ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(0)).Children(func() {
@@ -202,13 +251,31 @@ func (p *Page) suggestionCard(i int, sg suggestion) {
 	})
 }
 
-func (p *Page) send(text string) {
-	sup := p.rem.Super()
-	wasBusy := sup.Busy || sup.Waiting
-	p.sending.Set(true)
-	p.rem.SetSuperWaiting(true)
+func (p *Page) newChat() {
+	if p.creating.Peek() {
+		return
+	}
+	p.creating.Set(true)
 	p.rem.Do(func(ctx context.Context, c *client.Client) (func(), error) {
-		m, err := c.SendToSuper(ctx, text)
+		ch, err := c.CreateSuperChat(ctx, "")
+		return func() {
+			p.rem.UpsertChat(ch)
+			if p.open != nil && ch.ID != "" {
+				p.open(route.ChatID(ch.ID))
+			}
+		}, err
+	}, func(error) {
+		p.creating.Set(false)
+	})
+}
+
+func (p *Page) send(paramID, text string) {
+	chatID, sesID, _, chatBusy := p.resolveChat(paramID)
+	wasBusy := chatBusy || p.rem.ChatWaiting(sesID)
+	p.sending.Set(true)
+	p.rem.SetChatWaiting(sesID, true)
+	p.rem.Do(func(ctx context.Context, c *client.Client) (func(), error) {
+		m, err := c.SendToSuperChat(ctx, chatID, text, "")
 		return func() {
 			p.draft.Set("")
 			if !wasBusy {
@@ -218,7 +285,7 @@ func (p *Page) send(text string) {
 	}, func(err error) {
 		p.sending.Set(false)
 		if err != nil && !errors.Is(err, remote.ErrStale) {
-			p.rem.SetSuperWaiting(false)
+			p.rem.SetChatWaiting(sesID, false)
 		}
 	})
 }
@@ -235,13 +302,14 @@ func (p *Page) cancelInput(sessionID, inputID string) {
 	}, nil)
 }
 
-func (p *Page) interrupt() {
+func (p *Page) interrupt(paramID string) {
 	if p.stopping {
 		return
 	}
 	p.stopping = true
+	chatID, sesID, _, _ := p.resolveChat(paramID)
 	p.rem.Do(func(ctx context.Context, c *client.Client) (func(), error) {
-		err := c.InterruptSuper(ctx)
-		return func() { p.rem.SetSuperWaiting(false) }, err
+		err := c.InterruptSuperChat(ctx, chatID)
+		return func() { p.rem.SetChatWaiting(sesID, false) }, err
 	}, func(error) { p.stopping = false })
 }

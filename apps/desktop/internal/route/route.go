@@ -7,6 +7,15 @@ import (
 
 func Chat() string { return "/chat" }
 
+const chatPrefix = "/chat/"
+
+func ChatID(id string) string {
+	if id == "" {
+		return Chat()
+	}
+	return chatPrefix + url.PathEscape(id)
+}
+
 const taskPrefix = "/tasks/"
 
 func Task(id string) string { return taskPrefix + url.PathEscape(id) }

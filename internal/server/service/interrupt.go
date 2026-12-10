@@ -13,6 +13,10 @@ import (
 )
 
 func InterruptSuper(ctx context.Context, a model.Actor) error {
+	return InterruptSuperChat(ctx, a, "")
+}
+
+func InterruptSuperChat(ctx context.Context, a model.Actor, chatID model.ID) error {
 	if err := requireHuman(a); err != nil {
 		return err
 	}
@@ -23,6 +27,24 @@ func InterruptSuper(ctx context.Context, a model.Actor) error {
 	err := model.Snapshot(ctx, func(tx *sql.Tx) error {
 		var err error
 		if ag, err = superAgent(ctx, tx); err != nil {
+			return err
+		}
+		if chatID != "" {
+			chat, err := model.GetChat(ctx, tx, chatID)
+			if err != nil {
+				return err
+			}
+			if err := owned(a, chat.OwnerID); err != nil {
+				return err
+			}
+			if chat.SessionID == "" {
+				return errs.ErrNotFound
+			}
+			ses, err = model.GetSession(ctx, tx, chat.SessionID)
+			return err
+		}
+		if chat, err := model.DefaultChat(ctx, tx, a.OwnerID); err == nil && chat.SessionID != "" {
+			ses, err = model.GetSession(ctx, tx, chat.SessionID)
 			return err
 		}
 		ses, err = model.GetSessionFor(ctx, tx, ag.ID, "")

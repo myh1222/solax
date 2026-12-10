@@ -11,6 +11,7 @@ import (
 )
 
 type Snapshot struct {
+	Chats     []protocol.Chat
 	Messages  []protocol.Message
 	Tasks     []protocol.Task
 	Agents    []protocol.Agent
@@ -67,6 +68,9 @@ func read(ctx context.Context, c *client.Client) (Snapshot, error) {
 		s   Snapshot
 		err error
 	)
+	if s.Chats, err = c.SuperChats(ctx); err != nil {
+		return s, err
+	}
 	if s.Messages, err = c.SuperMessages(ctx, 0); err != nil {
 		return s, err
 	}
@@ -116,7 +120,8 @@ func (s *State) synced(gen int, snap Snapshot, err error) {
 
 func (s *State) fill(snap Snapshot) {
 	d := &s.data
-	d.messages, d.agents, d.projects, d.machines = snap.Messages, snap.Agents, snap.Projects, snap.Machines
+	d.chats, d.messages, d.agents, d.projects, d.machines = snap.Chats, snap.Messages, snap.Agents, snap.Projects, snap.Machines
+	slices.SortStableFunc(d.chats, func(a, b protocol.Chat) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
 	d.tasks, d.workflows, d.loaded = snap.Tasks, snap.Workflows, true
 	for _, j := range d.tasks {
 		delete(d.extra, j.ID)
@@ -196,6 +201,11 @@ func (s *State) push(p protocol.Push) {
 
 func (s *State) apply(p protocol.Push) {
 	switch p.Event {
+	case "super.chat":
+		var ch protocol.Chat
+		if json.Unmarshal(p.Payload, &ch) == nil {
+			s.UpsertChat(ch)
+		}
 	case "super.message":
 		var m protocol.Message
 		if json.Unmarshal(p.Payload, &m) == nil {

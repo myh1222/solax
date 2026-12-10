@@ -3,9 +3,10 @@ package model
 import "time"
 
 type Actor struct {
-	Kind    AuthorKind
-	ID      ID
-	OwnerID ID
+	Kind      AuthorKind
+	ID        ID
+	OwnerID   ID
+	SessionID ID
 }
 
 func (a Actor) Author() Author { return Author{Kind: a.Kind, ID: a.ID} }

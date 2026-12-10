@@ -38,14 +38,21 @@ const (
 func WireTask(j Task, agentName, projectName string) protocol.Task {
 	return protocol.Task{
 		ID: string(j.ID), Number: j.Number, Agent: agentName, AgentID: string(j.AgentID), Project: projectName, ProjectID: string(j.ProjectID), SessionID: string(j.SessionID),
-		RequestedBy: string(j.RequestedBy), TurnBy: string(j.TurnBy), WorkflowID: string(j.WorkflowID), Title: j.Title, Prompt: j.Prompt, State: j.State,
+		RequestedBy: string(j.RequestedBy), TurnBy: string(j.TurnBy), WorkflowID: string(j.WorkflowID), ChatID: string(j.ChatID), Title: j.Title, Prompt: j.Prompt, State: j.State,
 		Result: j.Result, Error: j.Error, CreatedAt: j.CreatedAt, UpdatedAt: j.UpdatedAt,
+	}
+}
+
+func WireChat(c Chat, busy bool) protocol.Chat {
+	return protocol.Chat{
+		ID: string(c.ID), SessionID: string(c.SessionID), Title: c.Title, Busy: busy,
+		CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}
 }
 
 func WireMessage(m Message) protocol.Message {
 	return protocol.Message{
-		ID: string(m.ID), Seq: m.Seq, Author: protocol.Author{Kind: string(m.Author.Kind), ID: string(m.Author.ID)},
+		ID: string(m.ID), ChatID: string(m.ChatID), Seq: m.Seq, Author: protocol.Author{Kind: string(m.Author.Kind), ID: string(m.Author.ID)},
 		Kind: string(m.Kind), Text: m.Text, CreatedAt: m.CreatedAt,
 	}
 }

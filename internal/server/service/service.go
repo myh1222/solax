@@ -72,6 +72,7 @@ const (
 	PushSessionInputs  = "session.inputs"
 	PushMessage        = "super.message"
 	PushMessageDeleted = "super.message.deleted"
+	PushChat           = "super.chat"
 	PushWorkflow       = "workflow"
 )
 

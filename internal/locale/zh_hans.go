@@ -131,6 +131,8 @@ does not run gets a steer as a normal reply.`: `向任务的 Agent 发送更多�
 	"you":                                                          "你",
 	"system":                                                       "系统",
 	"Talk to the Super Agent (each input line is one message)": "与超级 Agent 对话（每行输入是一条消息）",
+	"chat ID to talk in (default: main chat)":                 "指定对话 ID（默认：主对话）",
+	"start a new chat conversation":                           "新建一个对话",
 	"  · task %s (%s): %s\n":                                   "  · 任务 %s（%s）：%s\n",
 	"send:":                                                    "发送：",
 	"Machines that run a daemon":                               "运行守护进程的机器",

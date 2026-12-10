@@ -23,6 +23,7 @@ const (
 	PrefixInput    Prefix = "in"
 	PrefixWorkflow Prefix = "wfl"
 	PrefixProject  Prefix = "prj"
+	PrefixChat     Prefix = "cht"
 )
 
 const idTimeWidth = 9

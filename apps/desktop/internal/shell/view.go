@@ -2,6 +2,7 @@ package shell
 
 import (
 	"math"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -230,7 +231,10 @@ func (sh *Shell) sidebar(tb ui.Reader[ui.TitleBar], remRev *ui.Signal[uint64]) {
 
 func (sh *Shell) navRow(n NavItem, mainPath func() string) {
 	label := text.ActionTitle(n.Action)
-	selected := func() bool { return mainPath() == n.Path }
+	selected := func() bool {
+		p := mainPath()
+		return p == n.Path || (n.Path == "/chat" && strings.HasPrefix(p, "/chat/"))
+	}
 	row := widget.SideRow(n.Path, selected).Label(label).Tooltip(text.Tip(label, n.Action))
 	row.Children(func() {
 		ui.Icon(n.Icon).Style(

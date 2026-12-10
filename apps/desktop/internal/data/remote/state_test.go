@@ -110,6 +110,7 @@ func newServer(t *testing.T, init func(sv *server)) *server {
 		init(sv)
 	}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/super/chats", sv.list(func() any { return sv.snap.Chats }))
 	mux.HandleFunc("GET /v1/super/messages", sv.list(func() any { return sv.snap.Messages }))
 	mux.HandleFunc("GET /v1/tasks", sv.list(func() any { return sv.snap.Tasks }))
 	mux.HandleFunc("GET /v1/agents", sv.list(func() any { return sv.snap.Agents }))
