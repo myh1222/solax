@@ -92,3 +92,17 @@ func TestLocalURL(t *testing.T) {
 		t.Error(`localURL("8740"): want an error`)
 	}
 }
+
+func TestServerInitRecoveryIssuesTokenForExistingOwner(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "other", "solax.db")
+	if _, err := run(t, "server", "--db", db, "init", "--name", "initial"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run(t, "server", "--db", db, "init", "--name", "second"); err == nil {
+		t.Fatal("regular init must refuse a second owner")
+	}
+	out, err := run(t, "server", "--db", db, "init", "--recover", "--name", "recovered")
+	if err != nil || !strings.HasPrefix(strings.TrimSpace(out), auth.PrefixClient) {
+		t.Fatalf("recover init error: %v", err)
+	}
+}

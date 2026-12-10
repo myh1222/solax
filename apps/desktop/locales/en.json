@@ -683,6 +683,10 @@
   "@sideChats": {
     "description": "Sidebar heading over Super Agent chat conversations."
   },
+  "chatQueued": "Queued",
+  "chatRename": "Rename chat",
+  "chatTitle": "Chat title",
+  "chatNotFound": "Chat not found",
   "chatNew": "New chat",
   "@chatNew": {
     "description": "Button label to start a new Super Agent chat conversation."
@@ -690,5 +694,8 @@
   "chatUntitled": "New chat",
   "@chatUntitled": {
     "description": "Fallback title for a chat conversation that has no messages yet."
-  }
+  },
+  "copyLocalPath": "Copy File Path",
+  "revealLocalFile": "Reveal in Finder",
+  "copyHeaderText": "Copy Header Text"
 }

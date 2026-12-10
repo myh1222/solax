@@ -93,6 +93,7 @@ func (d *Decoder) AbortTurn(reason string) []ir.Event {
 }
 
 func (d *Decoder) ResetProcess() {
+	d.inputs = nil
 	d.cumUsage = usageCounts{}
 	d.resetTurn()
 }

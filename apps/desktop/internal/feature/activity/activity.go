@@ -186,10 +186,18 @@ func (sb *Sidebar) chatRow(ch protocol.Chat) {
 				widget.StatusIcon("running", false, 12)
 				return
 			}
-			ui.Icon(icon.Sparkles).Style(s.Width(13), s.Height(13), s.TextColor(theme.TextFaint))
+			sym := icon.Sparkles
+			if ch.Queued {
+				sym = icon.Clock
+			}
+			ui.Icon(sym).Style(s.Width(13), s.Height(13), s.TextColor(theme.TextFaint))
 		})
 		ui.Text(title).Style(s.FontSize(13), s.TextColor(theme.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
-		ui.Text(text.Since(ch.UpdatedAt)).Style(s.FontSize(12), s.TextColor(theme.TextFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+		status := text.Since(ch.UpdatedAt)
+		if ch.Queued && !ch.Busy {
+			status = locales.ChatQueued()
+		}
+		ui.Text(status).Style(s.FontSize(12), s.TextColor(theme.TextFaint), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
 	})
 	row.OnClick(func() { sb.open(target) })
 }
@@ -223,7 +231,7 @@ func days(items []work.Item, now time.Time) (today, yesterday, earlier []work.It
 }
 
 func heading(key, title string, n int) {
-	ui.Row().Key("head-" + key).Style(
+	ui.Row().Key("head-"+key).Style(
 		s.Height(28), s.Margin(14, 0, 2, 0), s.Padding(0, 8, 0, 8), s.Gap(6), s.Align(s.Center),
 	).Children(func() {
 		ui.Text(title).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(theme.TextFaint), s.SingleLine(true))
@@ -257,7 +265,7 @@ func moreButton(key string, hidden int, open bool, onClick func()) {
 	if open {
 		label = locales.ShowLess()
 	}
-	ui.ButtonBase().Key("more-" + key).Label(label).Style(
+	ui.ButtonBase().Key("more-"+key).Label(label).Style(
 		s.Height(26), s.Radius(7), s.Align(s.Center), s.Justify(s.Center),
 		s.Dynamic(func() s.Attr {
 			pal := theme.For()
@@ -286,11 +294,7 @@ func tip(it work.Item) string {
 }
 
 func taskTip(j protocol.Task) string {
-	head := j.Agent
-	if j.Number > 0 {
-		head = j.Code() + " · " + head
-	}
-	return head + "\n" + text.Clip(j.Prompt, 300)
+	return j.Label(j.Agent) + "\n" + text.Clip(j.Prompt, 300)
 }
 
 func (sb *Sidebar) item(it work.Item, detail func() string, lead, tail func()) {

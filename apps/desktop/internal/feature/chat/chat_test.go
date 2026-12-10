@@ -1,7 +1,13 @@
 package chat
 
 import (
+	"crypto/sha1"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"sync/atomic"
@@ -12,6 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/austiecodes/solax/apps/desktop/internal/data/remote"
+	"github.com/austiecodes/solax/apps/desktop/internal/kit/widget"
 	"github.com/austiecodes/solax/apps/desktop/internal/route"
 	"github.com/austiecodes/solax/apps/desktop/locales"
 	"github.com/austiecodes/solax/pkg/protocol"
@@ -104,8 +111,8 @@ func TestDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if p.sending.Peek() || rem.Super().Waiting || len(errs) != 1 || !errors.Is(errs[0], remote.ErrNoClient) || p.draft.Peek() != idea {
-		t.Fatalf("a failed send: sending %v waiting %v errors %v draft %q", p.sending.Peek(), rem.Super().Waiting, errs, p.draft.Peek())
+	if p.state("").sending.Peek() || rem.Super().Waiting || len(errs) != 1 || !errors.Is(errs[0], remote.ErrNoClient) || p.state("").draft.Peek() != idea {
+		t.Fatalf("a failed send: sending %v waiting %v errors %v draft %q", p.state("").sending.Peek(), rem.Super().Waiting, errs, p.state("").draft.Peek())
 	}
 	p.Reset()
 	tt.Frame()
@@ -126,8 +133,8 @@ func TestStop(t *testing.T) {
 		}
 		tt.Frame()
 	}
-	if p.stopping || len(errs) != 2 {
-		t.Fatalf("stopping %v after failed stops: errors %v", p.stopping, errs)
+	if p.state("").stopping || len(errs) != 2 {
+		t.Fatalf("stopping %v after failed stops: errors %v", p.state("").stopping, errs)
 	}
 }
 
@@ -221,5 +228,220 @@ func TestChatStagingTrayAppearsDynamicallyWithVisibleBounds(t *testing.T) {
 	row, ok := tt.AccessNamed("steer live now")
 	if !ok || row.Bounds.H <= 0 || row.Bounds.W <= 0 {
 		t.Fatalf("dynamic staging tray row has zero bounds: ok=%v bounds=%+v", ok, row.Bounds)
+	}
+}
+
+func TestChatRoutePinsTargetAndKeepsDrafts(t *testing.T) {
+	snap := sample()
+	now := time.Now()
+	a := protocol.Chat{ID: "cht_a", Title: "Chat A", UpdatedAt: now}
+	b := protocol.Chat{ID: "cht_b", Title: "Chat B", UpdatedAt: now.Add(-time.Minute)}
+	snap.Chats = []protocol.Chat{a, b}
+	rem := remote.New(func(fn func()) { fn() })
+	rem.Seed(snap)
+	p := New(rem, nil)
+	rt := ui.NewRouter(route.Chat())
+	rt.Transition = ui.PageNone
+	widget.SetChrome(widget.Chrome{Main: rt})
+	t.Cleanup(func() { widget.SetChrome(widget.Chrome{}) })
+	tt := ui.NewTester(func() {
+		rt.View(func(r *ui.Route) {
+			if r.Match(route.Chat()) || r.Match("/chat/{id}") {
+				p.View(r)
+			}
+		})
+	}, 1000, 900)
+	tt.Advance(time.Second)
+	if rt.Location() != route.ChatID(a.ID) || !tt.HasText(a.Title) {
+		t.Fatalf("home selected %s, text %q", rt.Location(), tt.Texts())
+	}
+	p.state(a.ID).draft.Set("draft for A")
+	b.UpdatedAt = now.Add(time.Minute)
+	rem.UpsertChat(b)
+	tt.Frame()
+	if rt.Location() != route.ChatID(a.ID) || !tt.HasText(a.Title) {
+		t.Fatal("B update switched the route")
+	}
+	rt.Push(route.ChatID(b.ID))
+	tt.Advance(time.Second)
+	if item, _ := tt.AccessNamed(locales.ChatPlaceholder()); item.Value != "" {
+		t.Fatalf("B got A's draft: %q", item.Value)
+	}
+	p.state(b.ID).draft.Set("draft for B")
+	rt.Back()
+	tt.Advance(time.Second)
+	if item, _ := tt.AccessNamed(locales.ChatPlaceholder()); item.Value != "draft for A" {
+		t.Fatalf("A lost its draft: %q", item.Value)
+	}
+	rt.Push(route.ChatID("missing"))
+	tt.Advance(time.Second)
+	if !tt.HasText(locales.ChatNotFound()) || tt.HasText(a.Title) || tt.HasText(b.Title) {
+		t.Fatalf("missing chat fell back to another target: %q", tt.Texts())
+	}
+	if _, ok := p.resolveChat("missing"); ok {
+		t.Fatal("missing chat accepts a send")
+	}
+}
+
+func TestChatShowsQueuedAndOpensRename(t *testing.T) {
+	snap := sample()
+	snap.Chats = []protocol.Chat{{ID: "cht_a", Title: "Old title", Queued: true}}
+	rem := remote.New(func(fn func()) { fn() })
+	rem.Seed(snap)
+	p := New(rem, nil)
+	rt := ui.NewRouter(route.ChatID("cht_a"))
+	tt := ui.NewTester(func() {
+		rt.View(func(r *ui.Route) {
+			if r.Match("/chat/{id}") {
+				p.View(r)
+			}
+		})
+	}, 1000, 900)
+	tt.Advance(time.Second)
+	if !tt.HasText(locales.ChatQueued()) || tt.HasText(locales.ChatWorking()) {
+		t.Fatalf("queued state: %q", tt.Texts())
+	}
+	if err := tt.Click(locales.ChatRename()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if item, _ := tt.AccessNamed(locales.ChatTitle()); item.Value != "Old title" {
+		t.Fatalf("rename field value = %q, text = %q", item.Value, tt.Texts())
+	}
+	if err := tt.Click(locales.Cancel()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if _, ok := tt.AccessNamed(locales.ChatTitle()); ok {
+		t.Fatal("rename dialog did not close")
+	}
+}
+
+func TestChatSendAndRenameUseShownID(t *testing.T) {
+	now := time.Now()
+	a := protocol.Chat{ID: "cht_a", Title: "First topic", UpdatedAt: now}
+	b := protocol.Chat{ID: "cht_b", Title: "Second topic", UpdatedAt: now.Add(-time.Minute)}
+	sent := make(chan protocol.TextRequest, 1)
+	release := make(chan struct{}, 1)
+	renamed := make(chan protocol.RenameChatRequest, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/stream", func(w http.ResponseWriter, r *http.Request) {
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		sum := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+		_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + base64.StdEncoding.EncodeToString(sum[:]) + "\r\n\r\n")
+		if rw.Flush() == nil {
+			_, _ = io.Copy(io.Discard, rw)
+		}
+	})
+	write := func(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
+	mux.HandleFunc("GET /v1/super/chats", func(w http.ResponseWriter, _ *http.Request) { write(w, []protocol.Chat{a, b}) })
+	mux.HandleFunc("GET /v1/agents", func(w http.ResponseWriter, _ *http.Request) { write(w, sample().Agents) })
+	mux.HandleFunc("GET /v1/workflows", func(w http.ResponseWriter, _ *http.Request) { write(w, protocol.WorkflowList{}) })
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, _ *http.Request) { write(w, []any{}) })
+	mux.HandleFunc("POST /v1/super/messages", func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.TextRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		sent <- req
+		select {
+		case <-release:
+			write(w, protocol.Message{ID: "msg_a", ChatID: req.ChatID, Text: req.Text, Author: protocol.Author{Kind: "human"}})
+		case <-r.Context().Done():
+		}
+	})
+	mux.HandleFunc("PATCH /v1/super/chats/"+b.ID, func(w http.ResponseWriter, r *http.Request) {
+		var req protocol.RenameChatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			w.WriteHeader(400)
+			return
+		}
+		renamed <- req
+		ch := b
+		ch.Title = req.Title
+		write(w, ch)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	posts := make(chan func(), 32)
+	rem := remote.New(func(fn func()) { posts <- fn })
+	rem.Connect(srv.URL, "")
+	defer rem.Disconnect()
+	p := New(rem, nil)
+	rt := ui.NewRouter(route.Chat())
+	rt.Transition = ui.PageNone
+	widget.SetChrome(widget.Chrome{Main: rt})
+	t.Cleanup(func() { widget.SetChrome(widget.Chrome{}) })
+	tt := ui.NewTester(func() {
+		rt.View(func(r *ui.Route) {
+			if r.Match(route.Chat()) || r.Match("/chat/{id}") {
+				p.View(r)
+			}
+		})
+	}, 1000, 900)
+	pump := func(ready func() bool) {
+		t.Helper()
+		end := time.After(3 * time.Second)
+		for !ready() {
+			select {
+			case f := <-posts:
+				f()
+				tt.Advance(time.Millisecond)
+			case <-end:
+				t.Fatalf("timed out on %s, screen %q", rt.Location(), tt.Texts())
+			}
+		}
+	}
+	pump(func() bool { return rt.Location() == route.ChatID(a.ID) })
+	p.state(a.ID).draft.Set("for A")
+	recent := b
+	recent.UpdatedAt = now.Add(time.Minute)
+	rem.UpsertChat(recent)
+	tt.Advance(time.Second)
+	if err := tt.Click(locales.Send()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case req := <-sent:
+		if req.ChatID != a.ID || req.Text != "for A" {
+			t.Fatalf("send = %+v", req)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no send")
+	}
+	rt.Push(route.ChatID(b.ID))
+	tt.Advance(time.Second)
+	p.state(b.ID).draft.Set("for B")
+	release <- struct{}{}
+	pump(func() bool { return !p.state(a.ID).sending.Peek() })
+	if p.state(a.ID).draft.Peek() != "" || p.state(b.ID).draft.Peek() != "for B" {
+		t.Fatal("send from A cleared the wrong draft")
+	}
+	if err := tt.Click(locales.ChatRename()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(time.Second)
+	if err := tt.Click(locales.ChatTitle()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("Renamed topic")
+	tt.Advance(time.Millisecond)
+	if err := tt.Click(locales.Save()); err != nil {
+		t.Fatal(err)
+	}
+	pump(func() bool { return tt.HasText("Renamed topic") })
+	select {
+	case req := <-renamed:
+		if req.Title != "Renamed topic" {
+			t.Fatalf("rename = %+v", req)
+		}
+	default:
+		t.Fatal("no rename")
 	}
 }

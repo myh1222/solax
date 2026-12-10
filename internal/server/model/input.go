@@ -55,6 +55,12 @@ func HasActiveInput(ctx context.Context, db Querier, sessionID ID) (bool, error)
 	return has != 0, mapErr(err)
 }
 
+func ChatInputActivity(ctx context.Context, db Querier, sessionID ID) (sent, queued bool, err error) {
+	err = db.QueryRowContext(ctx, `SELECT COALESCE(MAX(sent = 1), 0), COALESCE(MAX(sent = 0), 0)
+  FROM inputs WHERE session_id = ? AND consumed = 0 AND mode != 'note'`, sessionID).Scan(&sent, &queued)
+	return sent, queued, mapErr(err)
+}
+
 func scanInput(s scanner) (Input, error) {
 	var in Input
 	var mode, author string

@@ -51,13 +51,13 @@ func TestMultiChatIsolation(t *testing.T) {
 		t.Fatalf("chat 2 messages = %+v, want [hello second chat]", m2)
 	}
 
-	chats, _, err := service.SuperChats(ctx, e.human)
+	chats, err := service.SuperChats(ctx, e.human)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var gotTitle string
 	for _, c := range chats {
-		if c.ID == c1.ID {
+		if c.ID == string(c1.ID) {
 			gotTitle = c.Title
 		}
 	}

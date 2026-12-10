@@ -252,3 +252,15 @@ func TestInitial(t *testing.T) {
 		}
 	}
 }
+
+func TestSidebarShowsQueuedChat(t *testing.T) {
+	f := open(t, remote.Snapshot{Chats: []protocol.Chat{{
+		ID: "cht_queued", Title: "Sample conversation", Queued: true, UpdatedAt: midday(),
+	}}})
+	f.has(t, "Sample conversation", locales.ChatQueued())
+	f.rem.UpsertChat(protocol.Chat{
+		ID: "cht_queued", Title: "Sample conversation", Busy: true, Queued: true, UpdatedAt: midday(),
+	})
+	f.tt.Frame()
+	f.lacks(t, locales.ChatQueued())
+}

@@ -106,3 +106,113 @@ func TestSessionEndToEndAndReset(t *testing.T) {
 		t.Errorf("args %q should not pass --agent", args)
 	}
 }
+
+func TestInterruptResultThenExitKeepsSession(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agy")
+	script := `#!/bin/sh
+trap 'printf "%s\n" "{\"event\":\"result\",\"result\":{\"status\":\"CANCELED\"}}"; exit 0' INT
+IFS= read -r line
+printf '%s\n' '{"event":"step_update","step_update":{"conversation_id":"conv-interrupt","step_index":0,"state":"DONE","step_type":"user_input"}}'
+while :; do sleep 1; done
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	raw, err := New(Config{Binary: path}).Start(ctx, agent.SessionSpec{SessionID: "ses_interrupt", Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close(ctx)
+	s := raw.(*session)
+	send := func(mode ir.InputMode, text string) {
+		t.Helper()
+		if _, err := s.Send(ctx, ir.Input{Mode: mode, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait := func(typ ir.EventType) ir.Event {
+		t.Helper()
+		for {
+			select {
+			case <-ctx.Done():
+				t.Fatalf("missing event %s", typ)
+			case ev, ok := <-s.Events():
+				if !ok || (ev.Type == ir.SessionExitedEvent && typ != ev.Type) {
+					t.Fatalf("session ended before %s: %v", typ, ev.Type)
+				}
+				if ev.Type == typ {
+					return ev
+				}
+			}
+		}
+	}
+	send(ir.ModePrompt, "first")
+	wait(ir.TurnStarted)
+	send(ir.ModeInterrupt, "")
+	ev := wait(ir.TurnCompleted)
+	if ev.Turn == nil || ev.Turn.Status != ir.TurnInterrupted {
+		t.Fatalf("turn = %+v", ev.Turn)
+	}
+	for {
+		s.mu.Lock()
+		done := s.p == nil
+		alive := !s.closing
+		s.mu.Unlock()
+		if !alive {
+			t.Fatal("interrupt closed the session")
+		}
+		if done {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("process was not reaped")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wait(ir.SessionExitedEvent)
+	select {
+	case _, ok := <-s.Events():
+		if ok {
+			t.Fatal("unclosed event stream")
+		}
+	case <-ctx.Done():
+		t.Fatal("event stream did not close")
+	}
+	if _, err := s.Send(ctx, ir.Input{Mode: ir.ModePrompt, Text: "no restart"}); err == nil {
+		t.Fatal("closed session accepted input")
+	}
+}
+
+func TestResetProcessDiscardsUnconsumedInput(t *testing.T) {
+	d := NewDecoder()
+	d.NoteInput("old", "old")
+	d.ResetProcess()
+	if d.Busy() {
+		t.Fatal("reset decoder retained old input")
+	}
+	d.NoteInput("new", "new")
+	evs, err := d.Decode([]byte(`{"event":"step_update","step_update":{"step_index":0,"state":"DONE","step_type":"user_input"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range evs {
+		if ev.Item != nil && ev.Item.Kind == ir.ItemUserMessage && ev.Item.ID == "new" {
+			return
+		}
+	}
+	t.Fatalf("no new input event: %+v", evs)
+}
+
+func TestImageInputIsRejected(t *testing.T) {
+	s := &session{}
+	if _, err := s.Send(context.Background(), ir.Input{Mode: ir.ModePrompt, Images: []ir.Image{{MimeType: "image/png", Data: "sample"}}}); err == nil {
+		t.Fatal("image input was accepted")
+	}
+}

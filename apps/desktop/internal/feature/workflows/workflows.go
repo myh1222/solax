@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -186,9 +187,14 @@ func (p *Page) View(r *ui.Route) {
 func (p *Page) list() {
 	rev := widget.Track(p.rem)
 	rt := widget.Router()
-	empty := ui.NewMemo(func() bool {
+	list := func() protocol.WorkflowList {
 		_ = rev.Get()
-		l := p.rem.Workflows()
+		return p.rem.Workflows()
+	}
+	runs := func() []protocol.Workflow { return list().Runs }
+	saved := func() []protocol.SavedWorkflow { return list().Saved }
+	empty := ui.NewMemo(func() bool {
+		l := list()
 		return len(l.Runs) == 0 && len(l.Saved) == 0
 	})
 	spec := widget.PageSpec{
@@ -210,72 +216,87 @@ func (p *Page) list() {
 		widget.ShowPage(spec, func() {
 			widget.Section("runs", widget.SectionSpec{
 				Title:     locales.WorkflowRuns(),
-				CountFunc: func() string { _ = rev.Get(); return text.Count(len(p.rem.Workflows().Runs)) },
-			}, func() {
-				ui.Dynamic(func() {
-					_ = rev.Get()
-					runs := p.rem.Workflows().Runs
-					if len(runs) == 0 {
-						widget.Note(locales.WorkflowRunsEmpty())
-						return
-					}
-					for _, w := range runs {
-						runItem(p.open, w)
-					}
-				})
-			})
+				CountFunc: func() string { return text.Count(len(runs())) },
+			}, func() { runList(p.open, runs) })
 			widget.Section("saved", widget.SectionSpec{
 				Title:     locales.WorkflowSaved(),
-				CountFunc: func() string { _ = rev.Get(); return text.Count(len(p.rem.Workflows().Saved)) },
+				CountFunc: func() string { return text.Count(len(saved())) },
 				Desc:      locales.WorkflowSavedHelp(),
-			}, func() {
-				ui.Dynamic(func() {
-					_ = rev.Get()
-					saved := p.rem.Workflows().Saved
-					if len(saved) == 0 {
-						widget.Note(locales.WorkflowSavedEmpty())
-						return
-					}
-					for _, sw := range saved {
-						savedItem(p.open, sw)
-					}
-				})
-			})
+			}, func() { savedList(p.open, saved) })
 		})
 	})
 }
 
-func runItem(open func(loc string), w protocol.Workflow) {
-	target := route.Workflow(w.ID)
-	widget.ListItem(w.ID, func() bool { return widget.PanelShows(target) }, w.Title, func() {
-		if open != nil {
-			open(target)
+type runRow struct {
+	ID, Name, Title string
+	State           protocol.WorkflowState
+	CreatedAt       time.Time
+}
+
+func runList(open func(loc string), runs func() []protocol.Workflow) {
+	ui.Show(func() bool { return len(runs()) == 0 }, func() {
+		widget.Note(locales.WorkflowRunsEmpty())
+	})
+	ui.ForStore(func() []runRow {
+		items := runs()
+		rows := make([]runRow, len(items))
+		for i, w := range items {
+			rows[i] = runRow{ID: w.ID, Name: w.Name, Title: w.Title, State: w.State, CreatedAt: w.CreatedAt}
 		}
-	}, func() {
-		widget.StatusIcon(string(w.State), false, 15)
-		ui.Text(w.Title).Style(s.FontSize(13.5), s.TextColor(theme.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
-		if w.State == protocol.WorkflowWaiting {
-			widget.Chip(locales.WorkflowAsks(), widget.MarkWarn)
-		}
-		if w.Name != "" && w.Name != w.Title {
-			widget.Chip(w.Name, widget.MarkQuiet)
-		}
-		ui.Text(text.Ago(w.CreatedAt)).Style(
-			s.FontSize(12), s.TextColor(theme.TextFaint), s.FontFeatures("tnum"),
-			s.SingleLine(true), s.TextAlign(s.End), s.Width(80), s.NoShrink(true),
-		)
+		return rows
+	}, func(w runRow) string { return w.ID }, func(w *ui.Store[runRow]) {
+		id := w.Peek().ID
+		target := route.Workflow(id)
+		title := w.Select(func(w *runRow) string { return w.Title })
+		name := w.Select(func(w *runRow) string { return w.Name })
+		state := w.Select(func(w *runRow) protocol.WorkflowState { return w.State })
+		at := w.Select(func(w *runRow) time.Time { return w.CreatedAt })
+		widget.ListItem(id, func() bool { return widget.PanelShows(target) }, title, func() {
+			if open != nil {
+				open(target)
+			}
+		}, func() {
+			widget.StatusIconDynamic(func() string { return string(state.Get()) }, func() bool { return false }, 15)
+			ui.Text(title).Style(s.FontSize(13.5), s.TextColor(theme.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+			ui.Show(func() bool { return state.Get() == protocol.WorkflowWaiting }, func() {
+				widget.Chip(locales.WorkflowAsks(), widget.MarkWarn)
+			})
+			ui.Show(func() bool { return name.Get() != "" && name.Get() != title.Get() }, func() {
+				widget.Chip(name, widget.MarkQuiet)
+			})
+			ui.Text(func() string { return text.Ago(at.Get()) }).Style(
+				s.FontSize(12), s.TextColor(theme.TextFaint), s.FontFeatures("tnum"),
+				s.SingleLine(true), s.TextAlign(s.End), s.Width(80), s.NoShrink(true),
+			)
+		})
 	})
 }
 
-func savedItem(open func(loc string), sw protocol.SavedWorkflow) {
-	target := route.Workflow(sw.Name)
-	widget.ListItem("saved-"+sw.Name, func() bool { return widget.PanelShows(target) }, sw.Name, func() {
-		if open != nil {
-			open(target)
+type savedRow struct{ Name, Description string }
+
+func savedList(open func(loc string), saved func() []protocol.SavedWorkflow) {
+	ui.Show(func() bool { return len(saved()) == 0 }, func() {
+		widget.Note(locales.WorkflowSavedEmpty())
+	})
+	ui.ForStore(func() []savedRow {
+		items := saved()
+		rows := make([]savedRow, len(items))
+		for i, w := range items {
+			rows[i] = savedRow{Name: w.Name, Description: w.Description}
 		}
-	}, func() {
-		ui.Text(sw.Name).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(theme.Text), s.SingleLine(true), s.NoShrink(true))
-		ui.Text(sw.Description).Style(s.FontSize(13), s.TextColor(theme.TextMuted), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+		return rows
+	}, func(w savedRow) string { return w.Name }, func(w *ui.Store[savedRow]) {
+		name := w.Peek().Name
+		target := route.Workflow(name)
+		desc := w.Select(func(w *savedRow) string { return w.Description })
+		widget.ListItem("saved-"+name, func() bool { return widget.PanelShows(target) }, name, func() {
+			if open != nil {
+				open(target)
+			}
+		}, func() {
+			ui.Text(name).Style(s.FontSize(13.5), s.FontWeight(600), s.TextColor(theme.Text), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(desc).Style(s.FontSize(13), s.TextColor(theme.TextMuted), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0))
+		})
 	})
 }
 
@@ -329,24 +350,12 @@ func (p *Page) savedDetail(ref string, rev *ui.Signal[uint64], rt *ui.Router) {
 				widget.TextArea(p.args, `{"goal": "…"}`, 72)
 			})
 		})
+		runs := func() []protocol.Workflow { _, list := item(); return list }
 		widget.Section("runs", widget.SectionSpec{
-			Title: locales.WorkflowRuns(),
-			CountFunc: func() string {
-				_, runs := item()
-				return text.Count(len(runs))
-			},
-		}, func() {
-			ui.Dynamic(func() {
-				_, runs := item()
-				if len(runs) == 0 {
-					widget.Note(locales.WorkflowRunsEmpty())
-					return
-				}
-				for _, w := range runs {
-					runItem(push, w)
-				}
-			})
-		})
+			Title:     locales.WorkflowRuns(),
+			CountFunc: func() string { return text.Count(len(runs())) },
+		}, func() { runList(push, runs) })
+
 		ui.Dynamic(func() {
 			sw, _ := item()
 			if sw.Source != "" {

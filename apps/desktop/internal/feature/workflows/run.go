@@ -284,9 +284,7 @@ func (p *Page) stepText(st protocol.WorkflowStep) (label, agent string) {
 			if label == "" {
 				label = j.Title
 			}
-			if j.Number > 0 {
-				label = j.Code() + " · " + label
-			}
+			label = j.Label(label)
 		}
 	case "ask":
 		var q question

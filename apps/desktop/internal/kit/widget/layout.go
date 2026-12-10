@@ -97,14 +97,22 @@ func TopBar(actions func()) {
 
 func Header(p PageSpec) {
 	bar(InPanel(), func() {
+		c := ui.Current()
+		copyText := func(value func() string) func(*ui.Menu) {
+			return func(m *ui.Menu) {
+				if raw := ui.Untrack(value); raw != "" {
+					m.Item(locales.CopyHeaderText()).OnClick(func() { c.WriteClipboard(raw) })
+				}
+			}
+		}
 		if p.Icon != nil {
 			ui.Icon(p.Icon).Style(s.Width(14), s.Height(14), s.TextColor(theme.TextMuted), s.NoShrink(true))
 		}
-		ui.Text(p.titleText()).Selectable().Style(
+		ui.Text(p.titleText()).ContextMenu(copyText(p.titleText())).Style(
 			s.FontSize(13), s.FontWeight(600), s.TextColor(theme.Text),
 			s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 		)
-		ui.Text(p.subText()).Selectable().Style(
+		ui.Text(p.subText()).ContextMenu(copyText(p.subText())).Style(
 			s.FontSize(13), s.TextColor(theme.TextFaint),
 			s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.Shrink(2), s.MinWidth(0),
 		)
@@ -307,7 +315,7 @@ func ValueText[V ui.StringValue](value V, mono bool) ui.Element {
 	return ui.Text(value).Selectable().Style(attrs...)
 }
 
-func ListItem(key string, selected func() bool, label string, onClick func(), fn func()) ui.Element {
+func ListItem[L ui.StringValue](key string, selected func() bool, label L, onClick func(), fn func()) ui.Element {
 	r := ui.ButtonBase().Key(key).Label(label).Style(
 		s.MinHeight(itemH), s.Padding(0, SectionPad), s.Gap(10), s.Align(s.Center),
 		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 110 * time.Millisecond}, Colors: true}),

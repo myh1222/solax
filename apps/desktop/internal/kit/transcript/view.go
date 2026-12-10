@@ -3,6 +3,7 @@ package transcript
 import (
 	"net/url"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -45,7 +46,6 @@ type Viewer struct {
 	Open func(loc string)
 
 	folds map[string]*fold
-	md    markdown.Options
 }
 
 func (v *Viewer) Reset() { v.folds = nil }
@@ -134,19 +134,16 @@ func (v *Viewer) blockView(key string, blk *ui.Memo[Block]) {
 			)
 		})
 	case blockReply:
-		if v.md.OnLink == nil {
-			v.md.OnLink = openLink
-		}
 		ui.Column().Selectable().Children(func() {
 			if blk.Peek().live {
 				markdown.Stream(
 					func() string { return blk.Get().text },
 					func() bool { return !blk.Get().live },
-					&v.md,
+					&replyMarkdown,
 				)
 				return
 			}
-			markdown.View(func() string { return blk.Get().text }, &v.md)
+			markdown.View(func() string { return blk.Get().text }, &replyMarkdown)
 		})
 	case blockSteps:
 		v.stepsView(key, blk)
@@ -203,7 +200,8 @@ func (v *Viewer) eventView(blk *ui.Memo[Block]) {
 				if j, ok := v.Task(ev.id); ok {
 					out.detail = j.Title
 					if j.Number > 0 {
-						code = j.Code()
+						out.detail = j.Label(j.Title)
+						return out
 					}
 				}
 			}
@@ -523,7 +521,7 @@ func (v *Viewer) stepView(id string, st *ui.Memo[step]) {
 	ui.Show(hasMore, func() {
 		f := v.foldFor("step-"+id, false)
 		p := ui.CollapsibleBase(f.open)
-		tr := p.Trigger.Key("step-" + id).Label(func() string {
+		tr := p.Trigger.Key("step-"+id).Label(func() string {
 			t := st.Get().tool
 			return toolVerb(t) + " " + toolArg(t)
 		}).Style(s.Gap(6), s.Align(s.Center), s.MinHeight(20), s.Cursor(s.CursorPointer))
@@ -539,7 +537,7 @@ func (v *Viewer) stepView(id string, st *ui.Memo[step]) {
 						return
 					}
 					for _, fc := range t.Files {
-						ui.Text(fc.Op + " " + fc.Path).Selectable().Style(
+						ui.Text(fc.Op+" "+fc.Path).Selectable().Style(
 							s.Font("monospace"), s.FontSize(11.5), s.TextColor(theme.TextMuted),
 						)
 					}
@@ -605,44 +603,35 @@ func failure(st step) string {
 	return locales.StateFailed()
 }
 
-func linkTarget(dest string) (string, bool) {
-	s := strings.TrimSpace(dest)
-	if s == "" {
+// Keep the default click behavior for web links and document anchors.
+var replyMarkdown = markdown.Options{LinkMenu: localFileMenu}
+
+func localLinkPath(dest string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(dest))
+	if err != nil || u.Host != "" || u.User != nil || u.Opaque != "" {
 		return "", false
 	}
-	u, err := url.Parse(s)
-	if err != nil {
+	if scheme := strings.ToLower(u.Scheme); scheme != "" && scheme != "file" {
 		return "", false
 	}
-	switch strings.ToLower(u.Scheme) {
-	case "http", "https", "mailto":
-		return s, true
-	case "file":
-		if u.Path == "" {
-			return "", false
-		}
-		return u.Path, true
-	case "":
-		if strings.HasPrefix(u.Path, "/") {
-			return u.Path, true
-		}
+	if !strings.HasPrefix(u.Path, "/") || strings.HasPrefix(u.Path, "//") || strings.ContainsRune(u.Path, 0) {
+		return "", false
 	}
-	return "", false
+	return filepath.Clean(u.Path), true
 }
 
-func openLink(dest string) {
-	target, ok := linkTarget(dest)
+func localFileMenu(m *ui.Menu, dest string) {
+	path, ok := localLinkPath(dest)
 	if !ok {
 		return
 	}
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", target)
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", target)
-	default:
-		cmd = exec.Command("xdg-open", target)
+	c := ui.Current()
+	m.EditItems()
+	m.Item(locales.CopyLocalPath()).OnClick(func() { c.WriteClipboard(path) })
+	if runtime.GOOS == "darwin" {
+		m.Item(locales.RevealLocalFile()).OnClick(func() {
+			// Finder reveals the path. It does not launch the file.
+			go func() { _ = exec.Command("/usr/bin/open", "-R", path).Run() }()
+		})
 	}
-	_ = cmd.Start()
 }

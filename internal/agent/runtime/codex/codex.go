@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/austiecodes/solax/internal/agent"
 	"github.com/austiecodes/solax/internal/agent/framing"
 	"github.com/austiecodes/solax/internal/agent/proc"
@@ -570,9 +572,22 @@ func prepareProfileHome(stateDir string, spec agent.SessionSpec) (map[string]str
 		}
 		baseHome = filepath.Join(home, ".codex")
 	}
-	profileCfg := filepath.Join(baseHome, profile+".config.toml")
-	if _, err := os.Stat(profileCfg); err != nil {
-		return nil, "", fmt.Errorf("codex: profile %q config not found at %s: %w", profile, profileCfg, err)
+	baseHome, err := filepath.Abs(baseHome)
+	if err != nil {
+		return nil, "", err
+	}
+	base, err := readProfileConfig(filepath.Join(baseHome, "config.toml"), true)
+	if err != nil {
+		return nil, "", err
+	}
+	overrides, err := readProfileConfig(filepath.Join(baseHome, profile+".config.toml"), false)
+	if err != nil {
+		return nil, "", err
+	}
+	mergeProfileConfig(base, overrides)
+	config, err := toml.Marshal(base)
+	if err != nil {
+		return nil, "", fmt.Errorf("codex: encode profile config: %w", err)
 	}
 	var profileHome, tempDir string
 	if stateDir != "" {
@@ -588,29 +603,82 @@ func prepareProfileHome(stateDir string, spec agent.SessionSpec) (map[string]str
 		}
 		profileHome = tempDir
 	}
-	cfgLink := filepath.Join(profileHome, "config.toml")
-	_ = os.Remove(cfgLink)
-	if err := os.Symlink(profileCfg, cfgLink); err != nil {
+	cleanup := func() {
 		if tempDir != "" {
 			_ = os.RemoveAll(tempDir)
 		}
-		return nil, "", fmt.Errorf("codex: link profile config: %w", err)
 	}
-	for _, name := range []string{"AGENTS.md", "skills", "auth.json", "rules"} {
-		src := filepath.Join(baseHome, name)
-		if _, err := os.Lstat(src); err != nil {
-			continue
+	if err := writeProfileConfig(profileHome, config); err != nil {
+		cleanup()
+		return nil, "", err
+	}
+	for _, name := range []string{"AGENTS.md", "AGENTS.override.md", "skills", "auth.json", "rules", "plugins", "hooks", "hooks.json"} {
+		if err := linkProfileResource(baseHome, profileHome, name); err != nil {
+			cleanup()
+			return nil, "", fmt.Errorf("codex: link profile resource %s: %w", name, err)
 		}
-		dst := filepath.Join(profileHome, name)
-		if _, err := os.Lstat(dst); err == nil {
-			continue
-		}
-		_ = os.Symlink(src, dst)
 	}
 	env := make(map[string]string, len(spec.Env)+1)
 	maps.Copy(env, spec.Env)
 	env["CODEX_HOME"] = profileHome
 	return env, tempDir, nil
+}
+
+func readProfileConfig(path string, optional bool) (map[string]any, error) {
+	out := make(map[string]any)
+	data, err := os.ReadFile(path)
+	if optional && errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("codex: read config %s: %w", path, err)
+	}
+	if err := toml.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("codex: parse config %s: %w", path, err)
+	}
+	return out, nil
+}
+
+func mergeProfileConfig(base, overrides map[string]any) {
+	for key, value := range overrides {
+		parent, parentOK := base[key].(map[string]any)
+		child, childOK := value.(map[string]any)
+		if parentOK && childOK {
+			mergeProfileConfig(parent, child)
+		} else {
+			base[key] = value
+		}
+	}
+}
+
+func writeProfileConfig(dir string, config []byte) error {
+	f, err := os.CreateTemp(dir, "config-*.toml")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.Write(config)
+	if err := errors.Join(writeErr, f.Close()); err != nil {
+		return err
+	}
+	// Rename replaces old profile symlinks without writing to the original config.
+	return os.Rename(f.Name(), filepath.Join(dir, "config.toml"))
+}
+
+func linkProfileResource(base, home, name string) error {
+	src, dst := filepath.Join(base, name), filepath.Join(home, name)
+	if _, err := os.Lstat(src); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.Symlink(src, dst)
 }
 
 func (s *session) HandleNotification(ctx context.Context, method string, params json.RawMessage, raw []byte) {

@@ -532,7 +532,13 @@ done
 func TestProfileOption(t *testing.T) {
 	baseHome := t.TempDir()
 	profileCfg := filepath.Join(baseHome, "glm.config.toml")
-	if err := os.WriteFile(profileCfg, []byte("model = \"glm-5.4\"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(baseHome, "config.toml"), []byte("approval_policy = \"never\"\n[model_providers.demo]\nname = \"base\"\nbase_url = \"https://example.com/v1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(baseHome, "plugins"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(profileCfg, []byte("model = \"glm-5.4\"\n[model_providers.demo]\nname = \"profile\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	agentsMD := filepath.Join(baseHome, "AGENTS.md")
@@ -578,12 +584,16 @@ func TestProfileOption(t *testing.T) {
 	if gotHome == "" || gotHome == baseHome {
 		t.Fatalf("CODEX_HOME = %q, want isolated profile home", gotHome)
 	}
-	target, err := os.Readlink(filepath.Join(gotHome, "config.toml"))
+	cfg, err := readProfileConfig(filepath.Join(gotHome, "config.toml"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if target != profileCfg {
-		t.Fatalf("config.toml symlink = %q, want %q", target, profileCfg)
+	demo := cfg["model_providers"].(map[string]any)["demo"].(map[string]any)
+	if cfg["model"] != "glm-5.4" || cfg["approval_policy"] != "never" || demo["name"] != "profile" || demo["base_url"] != "https://example.com/v1" {
+		t.Fatalf("profile configuration was not merged: %v", cfg)
+	}
+	if got, err := os.Readlink(filepath.Join(gotHome, "plugins")); err != nil || got != filepath.Join(baseHome, "plugins") {
+		t.Fatalf("plugins = %q, %v", got, err)
 	}
 	agentsTarget, err := os.Readlink(filepath.Join(gotHome, "AGENTS.md"))
 	if err != nil {

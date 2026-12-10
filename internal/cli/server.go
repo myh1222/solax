@@ -219,6 +219,7 @@ func serverLogsCmd(f *serverFlags) *cobra.Command {
 
 func serverInitCmd(f *serverFlags) *cobra.Command {
 	var name string
+	var recoverOwner bool
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: T("Create the owner and the first client token"),
@@ -226,7 +227,11 @@ func serverInitCmd(f *serverFlags) *cobra.Command {
 			if err := f.open(); err != nil {
 				return err
 			}
-			token, err := server.Init(cmd.Context(), f.cfg, name)
+			init := server.Init
+			if recoverOwner {
+				init = server.RecoverInit
+			}
+			token, err := init(cmd.Context(), f.cfg, name)
 			if err != nil {
 				return err
 			}
@@ -235,6 +240,7 @@ func serverInitCmd(f *serverFlags) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "admin", T("name of the first client token"))
+	cmd.Flags().BoolVar(&recoverOwner, "recover", false, "issue a replacement bootstrap token if the owner already exists")
 	return cmd
 }
 

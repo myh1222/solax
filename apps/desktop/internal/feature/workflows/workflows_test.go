@@ -338,3 +338,56 @@ func TestReset(t *testing.T) {
 		t.Fatalf("arguments = %q after Reset", got)
 	}
 }
+
+func TestWorkflowClickSurvivesUpdates(t *testing.T) {
+	for _, update := range []int{0, 1, 2, 3} {
+		name := "still"
+		if update == 1 {
+			name = "chat-push"
+		}
+		if update == 2 {
+			name = "other-workflow-push"
+		}
+		if update == 3 {
+			name = "clicked-workflow-push"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := openSample(t, route.Workflows())
+			f.tt.Advance(time.Second)
+			a, ok := f.tt.AccessNamed("update-and-review")
+			if !ok {
+				t.Fatal("workflow button missing")
+			}
+			pt := ui.Point{X: a.Bounds.X + a.Bounds.W/2, Y: a.Bounds.Y + a.Bounds.H/2}
+			if err := f.tt.Hover("update-and-review"); err != nil {
+				t.Fatal(err)
+			}
+			f.tt.PressButton(pt, 0, 1)
+			if update == 1 {
+				f.rem.UpsertChat(protocol.Chat{ID: "cht_other", Title: "other conversation"})
+			}
+			if update == 2 {
+				f.rem.UpsertWorkflow(protocol.Workflow{ID: "wfl_1", Title: "other workflow", UpdatedAt: time.Now().Add(time.Hour)})
+			}
+			if update == 3 {
+				row, ok := f.rem.Run("wfl_2")
+				if !ok {
+					t.Fatal("missing run")
+				}
+				row.Title = "Updated workflow title"
+				row.State = protocol.WorkflowDone
+				row.UpdatedAt = row.UpdatedAt.Add(time.Second)
+				f.rem.UpsertWorkflow(row)
+			}
+			f.tt.Frame()
+			if update == 3 && !f.tt.HasText("Updated workflow title") {
+				t.Fatal("row title did not update")
+			}
+			f.tt.ReleaseButton(pt, 0)
+			f.tt.Frame()
+			if f.rt.Location() != route.Workflow("wfl_2") {
+				t.Fatalf("click did not open workflow (route %s)", f.rt.Location())
+			}
+		})
+	}
+}

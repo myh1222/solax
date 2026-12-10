@@ -49,6 +49,11 @@ paths:
   /v1/workflows/{workflow}/cancel: { post: { summary: Cancel a run and its active tasks } }
   /v1/workflows/{workflow}/answer: { post: { summary: "Answer the open question (wf.ask) of a run: {choice, text}" } }
   /v1/sessions/{session}/events: { get: { summary: Read the stored IR events of a session } }
+  /v1/super/chats:
+    get: { summary: List the Super Agent chats and their status }
+    post: { summary: Create a Super Agent chat }
+  /v1/super/chats/{chat}:
+    patch: { summary: "Rename a Super Agent chat: {title}" }
   /v1/super/messages:
     get: { summary: Read the Super Agent conversation }
     post: { summary: Send a user message to the Super Agent }

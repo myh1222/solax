@@ -13,16 +13,8 @@ import (
 )
 
 func ListSuperChats(c *gin.Context) {
-	chats, busy, err := service.SuperChats(c.Request.Context(), middleware.Actor(c))
-	if err != nil {
-		reply(c, http.StatusOK, nil, err)
-		return
-	}
-	out := make([]protocol.Chat, len(chats))
-	for i, ch := range chats {
-		out[i] = model.WireChat(ch, busy[i])
-	}
-	reply(c, http.StatusOK, out, nil)
+	chats, err := service.SuperChats(c.Request.Context(), middleware.Actor(c))
+	reply(c, http.StatusOK, chats, err)
 }
 
 func CreateSuperChat(c *gin.Context) {
@@ -32,6 +24,15 @@ func CreateSuperChat(c *gin.Context) {
 	}
 	ch, err := service.CreateChat(c.Request.Context(), middleware.Actor(c), r.Title)
 	reply(c, http.StatusCreated, model.WireChat(ch, false), err)
+}
+
+func RenameSuperChat(c *gin.Context) {
+	var r protocol.RenameChatRequest
+	if !bind(c, &r) {
+		return
+	}
+	ch, err := service.RenameChat(c.Request.Context(), middleware.Actor(c), model.ID(c.Param("chat")), r.Title)
+	reply(c, http.StatusOK, ch, err)
 }
 
 func ListSuperMessages(c *gin.Context) {

@@ -121,11 +121,15 @@ func (d *Runtime) Start(ctx context.Context, spec agent.SessionSpec) (agent.Sess
 		dec:     dec,
 		seen:    map[string]bool{},
 	}
+	s.mu.Lock()
 	if err := s.spawnLocked(resumeID); err != nil {
+		s.mu.Unlock()
+		s.em.Close()
 		s.cleanupTemp()
 		return nil, err
 	}
 	s.em.Emit(agent.SessionStarted(s.ref, spec.Model, Caps, dec.Commands()...))
+	s.mu.Unlock()
 	return s, nil
 }
 
@@ -137,15 +141,17 @@ type session struct {
 	em      *proc.Emitter
 	log     io.Writer
 
-	mu      sync.Mutex
-	p       *proc.Proc
-	w       *framing.Writer
-	gen     int
-	closing bool
-	ref     ir.SessionRef
-	dec     *Decoder
-	seen    map[string]bool
-	n       int
+	mu                  sync.Mutex
+	p                   *proc.Proc
+	w                   *framing.Writer
+	gen                 int
+	interruptSent       bool
+	inputAfterInterrupt bool
+	closing             bool
+	ref                 ir.SessionRef
+	dec                 *Decoder
+	seen                map[string]bool
+	n                   int
 }
 
 func (s *session) Ref() ir.SessionRef {
@@ -176,6 +182,7 @@ func (s *session) spawnLocked(resumeID string) error {
 	s.gen++
 	gen := s.gen
 	s.p = p
+	s.interruptSent, s.inputAfterInterrupt = false, false
 	s.w = framing.NewWriter(p.Stdin)
 	go s.pump(gen, p)
 	return nil
@@ -223,6 +230,12 @@ func buildArgs(spec agent.SessionSpec, roleDir, resumeID string) ([]string, erro
 func (s *session) Send(ctx context.Context, in ir.Input) (agent.Accepted, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closing {
+		return agent.Accepted{}, fmt.Errorf("agy: session is closed: %w", errs.ErrUnavailable)
+	}
+	if len(in.Images) > 0 {
+		return agent.Accepted{}, fmt.Errorf("agy: image input is not supported: %w", errs.ErrInvalid)
+	}
 	if in.Ref != "" && s.seen[in.Ref] {
 		return agent.Accepted{Duplicate: true}, nil
 	}
@@ -232,6 +245,7 @@ func (s *session) Send(ctx context.Context, in ir.Input) (agent.Accepted, error)
 			return agent.Accepted{}, nil
 		}
 		s.dec.Interrupted()
+		s.interruptSent, s.inputAfterInterrupt = true, false
 		s.p.Signal(syscall.SIGINT)
 		return agent.Accepted{}, nil
 	case ir.ModeCommand:
@@ -249,12 +263,22 @@ func (s *session) Send(ctx context.Context, in ir.Input) (agent.Accepted, error)
 		}
 	}
 	id := s.nextIDLocked(in.Ref)
-	if err := s.w.Write(userMessage(in)); err != nil {
+	if err := s.sendLocked(id, in); err != nil {
 		return agent.Accepted{}, err
 	}
-	s.dec.NoteInput(id, in.Text)
 	s.markSeenLocked(in.Ref)
 	return agent.Accepted{}, nil
+}
+
+func (s *session) sendLocked(id string, in ir.Input) error {
+	if err := s.w.Write(userMessage(in)); err != nil {
+		return err
+	}
+	if s.interruptSent && !s.dec.Busy() {
+		s.inputAfterInterrupt = true
+	}
+	s.dec.NoteInput(id, in.Text)
+	return nil
 }
 
 func (s *session) nextIDLocked(ref string) string {
@@ -285,11 +309,7 @@ func (s *session) slash() slash.Router {
 				}
 			}
 			msgIn := ir.Input{Text: strings.TrimSpace(call.Input.Text), Reminders: call.Input.Reminders}
-			if err := s.w.Write(userMessage(msgIn)); err != nil {
-				return agent.Accepted{}, err
-			}
-			s.dec.NoteInput(call.ID, call.Input.Text)
-			return agent.Accepted{}, nil
+			return agent.Accepted{}, s.sendLocked(call.ID, msgIn)
 		},
 	}
 }
@@ -304,9 +324,6 @@ func (s *session) resetLocked(ctx context.Context, call slash.Call) (agent.Accep
 	if old != nil {
 		go func() { _ = old.Stop(context.WithoutCancel(ctx), 2*time.Second) }()
 	}
-	if err := s.spawnLocked(""); err != nil {
-		return agent.Accepted{}, err
-	}
 	model := s.dec.Model()
 	if model == "" {
 		model = s.spec.Model
@@ -316,6 +333,7 @@ func (s *session) resetLocked(ctx context.Context, call slash.Call) (agent.Accep
 		agent.SessionReset(s.ref, model, s.dec.Commands()),
 		agent.CommandCompleted(),
 	)
+	// The next input can start a clean process. Publish the reset first.
 	return agent.Accepted{Handled: true}, nil
 }
 
@@ -339,8 +357,14 @@ func (s *session) Resolve(context.Context, string, ir.Decision) error {
 
 func (s *session) Close(ctx context.Context) error {
 	s.mu.Lock()
-	s.closing = true
 	p := s.p
+	if !s.closing {
+		s.closing = true
+		if p == nil {
+			s.em.Emit(agent.SessionExited(s.ref, 0, "closed"))
+			s.em.Close()
+		}
+	}
 	s.mu.Unlock()
 	var err error
 	if p != nil {
@@ -366,20 +390,31 @@ func (s *session) pump(gen int, p *proc.Proc) {
 		s.mu.Lock()
 		if s.gen != gen {
 			s.mu.Unlock()
-			return
+			_ = p.Stdout.Close()
+			break
 		}
 		evs, derr := s.dec.Decode(rec)
+		if s.inputAfterInterrupt {
+			for _, ev := range evs {
+				if ev.Type == ir.ItemCompleted && ev.Item != nil && ev.Item.Kind == ir.ItemUserMessage {
+					s.interruptSent, s.inputAfterInterrupt = false, false
+					break
+				}
+			}
+		}
 		turn := s.dec.TurnID()
 		if s.dec.SessionID != "" {
 			s.ref.NativeID = s.dec.SessionID
 		}
+		if derr != nil {
+			s.em.Emit(agent.Notice(turn, "warn", "decode_error", derr.Error()))
+		} else {
+			s.em.Emit(evs...)
+		}
 		s.mu.Unlock()
 		if derr != nil {
 			fmt.Fprintf(s.log, "solax: %v\n", derr)
-			s.em.Emit(agent.Notice(turn, "warn", "decode_error", derr.Error()))
-			continue
 		}
-		s.em.Emit(evs...)
 	}
 	code, _ := p.Wait()
 
@@ -388,14 +423,14 @@ func (s *session) pump(gen int, p *proc.Proc) {
 		s.mu.Unlock()
 		return
 	}
-	wasInterrupted := s.dec.interrupted
+	wasInterrupted := s.interruptSent
 	closing := s.closing
 	if wasInterrupted && !closing {
 		evs := s.dec.AbortTurn("")
 		s.dec.ResetProcess()
 		s.p, s.w = nil, nil
-		s.mu.Unlock()
 		s.em.Emit(evs...)
+		s.mu.Unlock()
 		return
 	}
 	var tail []ir.Event
@@ -404,11 +439,11 @@ func (s *session) pump(gen int, p *proc.Proc) {
 	}
 	ref := s.ref
 	s.p, s.w = nil, nil
-	s.mu.Unlock()
-
+	s.closing = true
 	reason := proc.LastLine(p.StderrTail())
 	s.em.Emit(append(tail, agent.SessionExited(ref, code, reason))...)
 	s.em.Close()
+	s.mu.Unlock()
 }
 
 func prepareRoleDir(sessionPath string, spec agent.SessionSpec) (roleDir, tempDir string, err error) {
